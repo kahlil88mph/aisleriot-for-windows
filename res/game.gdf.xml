@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Game Definition File for the Windows 7 Games Explorer. Embedded in
+     AisleRiot.exe as resource __GDF_XML (type DATA). -->
+<GameDefinitionFile xmlns:baseTypes="urn:schemas-microsoft-com:GamesExplorerBaseTypes.v1"
+                    xmlns="urn:schemas-microsoft-com:GameDescription.v1">
+  <GameDefinition gameID="{E7B701AE-36BD-44A3-8E46-6AD14D174936}">
+    <Name>AisleRiot Solitaire</Name>
+    <Description>Ninety solitaire card games, from Aces Up to Zebra.</Description>
+    <ReleaseDate>2026-12-01</ReleaseDate>
+    <Genres>
+      <Genre>Card</Genre>
+    </Genres>
+    <Version>
+      <VersionNumber versionNumber="1.0.0.0"/>
+    </Version>
+    <WindowsSystemPerformanceRating minimum="1.0" recommended="1.0"/>
+    <GameExecutables>
+      <GameExecutable path="AisleRiot.exe"/>
+    </GameExecutables>
+    <ExtendedProperties>
+      <GameTasks>
+        <Play>
+          <Primary>
+            <FileTask path="AisleRiot.exe" arguments=""/>
+          </Primary>
+        </Play>
+      </GameTasks>
+    </ExtendedProperties>
+  </GameDefinition>
+</GameDefinitionFile>

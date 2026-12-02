@@ -1,0 +1,115 @@
+# AisleRiot Solitaire for Windows
+
+The games of [GNOME AisleRiot](https://gitlab.gnome.org/GNOME/aisleriot), rewritten
+as a small native Win32 program that looks at home next to the games that come
+with Windows 7.
+
+**This is an unofficial port.** It is a separate rewrite in C++, with its own code
+and card art, and is not affiliated with or endorsed by the GNOME project. GNOME
+AisleRiot itself does not ship a Windows version. Please report problems with
+this port here, not to GNOME.
+
+![Yukon with the Standard cards](docs/yukon-standard.png)
+
+## Features
+
+- **90 games**, from Accordion to Zebra (list below). Klondike, FreeCell and Spider
+  are left out because Windows already includes them.
+- **Three built-in card styles:** Standard, Classic (flat, bold colours) and Glass
+  (shaded, glossy). All the art is drawn by the program.
+- **Your own card pictures:** use *Game > Card Style > Add Card Pictures...* to make a
+  folder of 52 card pictures (PNG, BMP, GIF or JPEG), and it appears in the menu as
+  a style.
+- Four card backs and five table colours.
+- Undo and redo, hints, auto-move to foundations, and statistics for each game.
+- Saves the game in progress when you quit.
+- Shows up in the Windows 7 Games Explorer, and in Start > All Programs > Games.
+- One small exe with no dependencies. It runs on Windows 7, 8, 10 and 11, in
+  32-bit and 64-bit builds.
+
+| Classic | Glass |
+| --- | --- |
+| ![Canfield with the Classic cards](docs/canfield-classic.png) | ![Triple Peaks with the Glass cards](docs/triplepeaks-glass.png) |
+
+Every card in each style: [Standard](docs/cards-standard.png),
+[Classic](docs/cards-classic.png), [Glass](docs/cards-glass.png).
+
+## Install
+
+Download `AisleRiot-Setup-1.1.exe` from the
+[Releases](../../releases) page and run it. It installs the 64-bit or 32-bit
+build to match your Windows, and upgrades an earlier version in place, keeping
+your statistics and settings.
+
+## How to play
+
+Drag cards to move them. Double-click a card to send it to a foundation, or
+right-click to send every card that can go. Press **H** for a hint, **Ctrl+Z** to
+undo and **F2** for a new game. *Help > How to Play* shows the rules of the
+current game.
+
+## Adding card pictures
+
+*Game > Card Style > Add Card Pictures...* opens
+`%APPDATA%\AisleRiot\Card Styles`. Make a folder there; the folder's name is
+the style's name. Put one picture per card in it, named by rank and suit:
+
+```
+AC 2C 3C ... 10C JC QC KC     clubs
+AD ... KD                     diamonds
+AH ... KH                     hearts
+AS ... KS                     spades
+```
+
+Optional extras are `back` (otherwise your chosen card back is used) and
+`joker_black` and `joker_red`. A folder named `Card Styles` next to
+`AisleRiot.exe` works as well, which is handy for installing styles for
+every user.
+
+## Building
+
+You need [MSYS2](https://www.msys2.org/) with the MinGW toolchains and NSIS:
+
+```sh
+pacman -S mingw-w64-x86_64-gcc mingw-w64-i686-gcc mingw-w64-x86_64-nsis
+./build.sh            # both builds and the installer
+./build.sh x64        # or just one build: x64, x86, or installer
+```
+
+The output goes to `build/x64/AisleRiot.exe`, `build/x86/AisleRiot.exe` and
+`build/AisleRiot-Setup-1.1.exe`.
+
+The exe also has some command-line tools for testing:
+
+| Command | What it does |
+| --- | --- |
+| `--selftest OUT.txt [DEALS]` | Plays every game with a simple automatic player and checks the rules hold |
+| `--render GAME SEED OUT.png [W H [STEPS [STYLE [BACK [FELT]]]]]` | Saves a picture of a deal |
+| `--cards STYLE OUT.png [CARDW]` | Saves a sheet of every card in a style |
+
+## The games
+
+Accordion, Aces Up, Agnes, Athena, Auld Lang Syne, Aunt Mary, Australian
+Patience, Backbone, Baker's Dozen, Baker's Game, Bear River, Beleaguered Castle,
+Block Ten, Bristol, Camelot, Canfield, Carpet, Chessboard, Clock, Cover, Cruel,
+Diamond Mine, Doublets, Eagle Wing, Easthaven, Eight Off, Elevator, Eliminator,
+Escalator, First Law, Fortress, Fortunes, Forty Thieves, Fourteen, Gaps, Gay
+Gordons, Giant, Glenwood, Gold Mine, Golf, Gypsy, Hamilton, Helsinki, Hopscotch,
+Isabel, Jamestown, Jumbo, Kansas, King Albert, King's Audience, Labyrinth, Lady
+Jane, Maze, Monte Carlo, Napoleon's Tomb, Neighbor, Odessa, Osmosis, Peek, Pile
+On, Plait, Poker, Pyramid, Quatorze, Royal East, Saratoga, Scorpion, Scuffle,
+Seahaven Towers, Sir Tommy, Spider Three Decks, Spiderette, Straight Up, Streets
+and Alleys, Ten Across, Terrace, Thieves, Thirteen, Thumb and Pouch, Treize,
+Triple Peaks, Union Square, Valentine, Wall, Westhaven, Whitehead, Will o' the
+Wisp, Yield, Yukon, Zebra.
+
+## License
+
+AisleRiot Solitaire for Windows is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version. See [LICENSE](LICENSE).
+
+The game rules follow GNOME AisleRiot, which is also licensed under the GNU GPL.
+AisleRiot is the name of the GNOME project's game; this port uses it to say
+which games it plays.
