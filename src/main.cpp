@@ -20,6 +20,7 @@
 #include "game.h"
 #include "games.h"
 #include "render.h"
+#include "translations.h"
 
 int GamesExplorer(bool install);  // gameux.cpp
 
@@ -28,7 +29,7 @@ namespace {
 enum : int {
   ID_NEW = 100, ID_RESTART, ID_UNDO, ID_REDO, ID_HINT, ID_AUTOPLAY, ID_STATS, ID_EXIT, ID_HELP, ID_ABOUT,
   ID_ADD_STYLES, ID_SAVE, ID_OPEN, ID_BACK0 = 200, ID_FELT0 = 220, ID_STYLE0 = 240, ID_GAME0 = 300,
-  ID_OPTION0 = 400, ID_LANG0 = 420
+  ID_OPTION0 = 400, ID_LANG0 = 420, ID_LANG_END = 520
 };
 const int MAX_OPTIONS = ID_LANG0 - ID_OPTION0;
 enum : UINT_PTR { TIMER_CLOCK = 1, TIMER_HINT = 2 };
@@ -47,7 +48,7 @@ const wchar_t* const CONTROLS =
 
 HINSTANCE hInst;
 HWND hwnd, hStatus;
-HMENU hMenu, hGamesMenu, hBackMenu, hFeltMenu, hStyleMenu, hOptionsMenu;
+HMENU hMenu, hGamesMenu, hBackMenu, hFeltMenu, hStyleMenu, hOptionsMenu, hLangMenu;
 const wchar_t* const SAVE_EXT = L"aisleriot";  // saved game files: *.aisleriot
 std::vector<std::wstring> imageStyles;  // folders listed in the Card Style menu
 std::wstring styleSetting = L"Standard";  // a built-in style name or a folder path
@@ -66,6 +67,7 @@ int downP = -1, downI = -1, downX = 0, downY = 0;
 size_t hintCursor = 0;
 
 int findGame(const std::wstring& s);
+void checkLanguageMenu();
 
 // ------------------------------------------------------------ registry
 
@@ -163,9 +165,10 @@ std::wstring fmtTime(int secs) {
 
 std::wstring statsText(const Stats& s) {
   int pct = s.played ? (int)(s.won * 100 / s.played) : 0;
-  return L"Games played:\t" + std::to_wstring(s.played) + L"\nGames won:\t" + std::to_wstring(s.won) + L" (" +
-         std::to_wstring(pct) + L"%)\nBest time:\t" + (s.best ? fmtTime((int)s.best) : std::wstring(L"—")) +
-         L"\nWinning streak:\t" + std::to_wstring(s.cur) + L"\nLongest streak:\t" + std::to_wstring(s.longest);
+  return std::wstring(tr(L"Games played:")) + L"\t" + std::to_wstring(s.played) + L"\n" + tr(L"Games won:") +
+         L"\t" + std::to_wstring(s.won) + L" (" + std::to_wstring(pct) + L"%)\n" + tr(L"Best time:") + L"\t" +
+         (s.best ? fmtTime((int)s.best) : std::wstring(L"—")) +
+         L"\n" + tr(L"Winning streak:") + L"\t" + std::to_wstring(s.cur) + L"\n" + tr(L"Longest streak:") + L"\t" + std::to_wstring(s.longest);
 }
 
 void recordResult(bool won) {
@@ -215,10 +218,15 @@ void invalidate() {
 
 void updateStatus() {
   if (!hStatus || !game) return;
-  std::wstring a = std::wstring(game->name()) + L"  •  Deal " + std::to_wstring(game->seed);
-  std::wstring b = L"Time: " + fmtTime(elapsed);
-  std::wstring c = L"Moves: " + std::to_wstring(movesMade);
+  std::wstring a = std::wstring(tr(game->name())) + L"  •  #" + std::to_wstring(game->seed);
+  std::wstring b = tr(L"Time: ") + fmtTime(elapsed);
+  std::wstring c = tr(L"Moves: ") + std::to_wstring(movesMade);
   std::wstring d = game->info();
+  // The games' own labels, in the current language where there is one.
+  for (const wchar_t* label : {L"Stock: ", L"Redeals left: ", L"Base: ", L"Reserve: ", L"Score: ", L"Cards left: "}) {
+    size_t at = d.find(label);
+    if (at != std::wstring::npos && tr(label) != label) d.replace(at, wcslen(label), tr(label));
+  }
   SendMessageW(hStatus, SB_SETTEXTW, 0, (LPARAM)a.c_str());
   SendMessageW(hStatus, SB_SETTEXTW, 1, (LPARAM)b.c_str());
   SendMessageW(hStatus, SB_SETTEXTW, 2, (LPARAM)c.c_str());
@@ -230,6 +238,7 @@ void updateMenu() {
   CheckMenuRadioItem(hGamesMenu, ID_GAME0, ID_GAME0 + n - 1, ID_GAME0 + gameIdx, MF_BYCOMMAND);
   CheckMenuRadioItem(hBackMenu, ID_BACK0, ID_BACK0 + BACK_COUNT - 1, ID_BACK0 + view.back, MF_BYCOMMAND);
   CheckMenuRadioItem(hFeltMenu, ID_FELT0, ID_FELT0 + FELT_COUNT - 1, ID_FELT0 + view.felt, MF_BYCOMMAND);
+  checkLanguageMenu();
   EnableMenuItem(hMenu, ID_UNDO, MF_BYCOMMAND | (!undoStack.empty() && !over ? MF_ENABLED : MF_GRAYED));
   EnableMenuItem(hMenu, ID_REDO, MF_BYCOMMAND | (!redoStack.empty() && !over ? MF_ENABLED : MF_GRAYED));
   EnableMenuItem(hMenu, ID_SAVE, MF_BYCOMMAND | (!over ? MF_ENABLED : MF_GRAYED));
@@ -241,7 +250,7 @@ void rebuildOptionsMenu() {
   while (GetMenuItemCount(hOptionsMenu) > 0) DeleteMenu(hOptionsMenu, 0, MF_BYPOSITION);
   auto names = game->optionNames();
   int n = std::min((int)names.size(), MAX_OPTIONS);
-  for (int k = 0; k < n; ++k) AppendMenuW(hOptionsMenu, MF_STRING, ID_OPTION0 + k, names[k]);
+  for (int k = 0; k < n; ++k) AppendMenuW(hOptionsMenu, MF_STRING, ID_OPTION0 + k, tr(names[k]));
   if (n > 0) CheckMenuRadioItem(hOptionsMenu, ID_OPTION0, ID_OPTION0 + n - 1, ID_OPTION0 + game->option, MF_BYCOMMAND);
   // Gray the Options item out when the game has nothing to choose.
   HMENU g = GetSubMenu(hMenu, 0);
@@ -283,7 +292,7 @@ void startGame(int idx, uint32_t seed, int opt = -1) {
   mouseDown = dragPending = false;
   view.layout(*game, boardW, boardH);
   regSetStr(L"GameName", gameList()[idx].name);
-  SetWindowTextW(hwnd, (std::wstring(APP_NAME) + L" – " + game->name()).c_str());
+  SetWindowTextW(hwnd, (std::wstring(APP_NAME) + L" – " + tr(game->name())).c_str());
   rebuildOptionsMenu();
   updateMenu();
   updateStatus();
@@ -317,16 +326,18 @@ void checkEnd() {
     invalidate();
     UpdateWindow(hwnd);
     Stats s = loadStats();
-    std::wstring text = L"Time: " + fmtTime(elapsed) + L"    Moves: " + std::to_wstring(movesMade) + L"\n\n" +
+    std::wstring text = tr(L"Time: ") + fmtTime(elapsed) + L"    " + tr(L"Moves: ") + std::to_wstring(movesMade) +
+                        L"\n\n" +
                         statsText(s);
-    int r = taskDialog(APP_NAME, L"Congratulations, you won!", text, {{BTN_PLAY, L"Play again"}, {IDCLOSE, L"Close"}});
+    int r = taskDialog(APP_NAME, tr(L"Congratulations, you won!"), text,
+                       {{BTN_PLAY, tr(L"Play again")}, {IDCLOSE, tr(L"Close")}});
     if (r == BTN_PLAY) newGame();
     return;
   }
   if (!game->hasMoves()) {
-    int r = taskDialog(APP_NAME, L"There are no more moves.",
-                       L"You can start a new game, try this deal again, or undo some moves.",
-                       {{BTN_PLAY, L"New game"}, {BTN_RESTART, L"Restart this game"}, {BTN_KEEP, L"Undo moves"}});
+    int r = taskDialog(APP_NAME, tr(L"There are no more moves."),
+                       tr(L"You can start a new game, try this deal again, or undo some moves."),
+                       {{BTN_PLAY, tr(L"New game")}, {BTN_RESTART, tr(L"Restart this game")}, {BTN_KEEP, tr(L"Undo moves")}});
     if (r == BTN_PLAY)
       newGame();
     else if (r == BTN_RESTART)
@@ -415,8 +426,8 @@ void hint() {
 
 void showStats() {
   for (;;) {
-    int r = taskDialog(APP_NAME, (std::wstring(gameList()[gameIdx].name) + L" statistics").c_str(),
-                       statsText(loadStats()), {{IDCLOSE, L"Close"}, {BTN_RESET, L"Reset"}});
+    int r = taskDialog(APP_NAME, (std::wstring(tr(gameList()[gameIdx].name)) + L" – " + tr(L"Statistics")).c_str(),
+                       statsText(loadStats()), {{IDCLOSE, tr(L"Close")}, {BTN_RESET, tr(L"Reset")}});
     if (r != BTN_RESET) return;
     saveStats(Stats());
   }
@@ -760,7 +771,7 @@ bool applyStyle(View& v, const std::wstring& s, std::wstring* setting = nullptr)
 
 void rebuildStyleMenu() {
   while (GetMenuItemCount(hStyleMenu) > 0) DeleteMenu(hStyleMenu, 0, MF_BYPOSITION);
-  for (int k = 0; k < BUILTIN_STYLES; ++k) AppendMenuW(hStyleMenu, MF_STRING, ID_STYLE0 + k, STYLE_LABELS[k]);
+  for (int k = 0; k < BUILTIN_STYLES; ++k) AppendMenuW(hStyleMenu, MF_STRING, ID_STYLE0 + k, tr(STYLE_LABELS[k]));
   imageStyles = findImageStyles();
   if (!imageStyles.empty()) AppendMenuW(hStyleMenu, MF_SEPARATOR, 0, nullptr);
   int cur = view.style() < STYLE_IMAGES ? view.style() : -1;
@@ -770,7 +781,7 @@ void rebuildStyleMenu() {
       cur = BUILTIN_STYLES + k;
   }
   AppendMenuW(hStyleMenu, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(hStyleMenu, MF_STRING, ID_ADD_STYLES, L"&Add Card Pictures...");
+  AppendMenuW(hStyleMenu, MF_STRING, ID_ADD_STYLES, tr(L"&Add Card Pictures..."));
   int last = BUILTIN_STYLES + (int)imageStyles.size() - 1;
   if (cur >= 0) CheckMenuRadioItem(hStyleMenu, ID_STYLE0, ID_STYLE0 + last, ID_STYLE0 + cur, MF_BYCOMMAND);
 }
@@ -808,48 +819,89 @@ void addCardStyles() {
   ShellExecuteW(hwnd, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
+// A language's name in that language, e.g. "français" or "português (Brasil)".
+std::wstring languageName(const char* locale) {
+  wchar_t w[LOCALE_NAME_MAX_LENGTH], name[128];
+  MultiByteToWideChar(CP_UTF8, 0, locale, -1, w, LOCALE_NAME_MAX_LENGTH);
+  bool region = strchr(locale, '-') != nullptr;
+  wchar_t english[128] = L"";
+  GetLocaleInfoEx(w, LOCALE_SENGLISHLANGUAGENAME, english, 128);
+  if (wcsncmp(english, L"Unknown", 7) == 0) {  // a language Windows has no name for
+    if (strcmp(locale, "ab") == 0) return L"Аԥсуа";
+    return menuLabel(w);
+  }
+  if (GetLocaleInfoEx(w, region ? LOCALE_SNATIVEDISPLAYNAME : LOCALE_SNATIVELANGUAGENAME, name, 128) > 1) {
+    name[0] = (wchar_t)(UINT_PTR)CharUpperW((LPWSTR)(UINT_PTR)name[0]);
+    return menuLabel(name);
+  }
+  return menuLabel(w);
+}
+
+std::string languageSetting;  // "" = Windows default, "en", or a locale from TR_LANGUAGES
+
+void checkLanguageMenu() {
+  int sel = ID_LANG0;
+  if (languageSetting == "en")
+    sel = ID_LANG0 + 1;
+  else
+    for (int k = 0; k < TR_LANGUAGE_COUNT; ++k)
+      if (languageSetting == TR_LANGUAGES[k].locale) sel = ID_LANG0 + 2 + k;
+  CheckMenuRadioItem(hLangMenu, ID_LANG0, ID_LANG_END - 1, sel, MF_BYCOMMAND);
+}
+
 void buildMenu() {
   hMenu = CreateMenu();
   HMENU g = CreatePopupMenu();
-  AppendMenuW(g, MF_STRING, ID_NEW, L"&New Game\tF2");
-  AppendMenuW(g, MF_STRING, ID_RESTART, L"&Restart This Game");
+  AppendMenuW(g, MF_STRING, ID_NEW, tr(L"&New Game\tF2"));
+  AppendMenuW(g, MF_STRING, ID_RESTART, tr(L"&Restart This Game"));
   AppendMenuW(g, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(g, MF_STRING, ID_OPEN, L"&Open Saved Game...\tCtrl+O");
-  AppendMenuW(g, MF_STRING, ID_SAVE, L"&Save Game As...\tCtrl+S");
+  AppendMenuW(g, MF_STRING, ID_OPEN, tr(L"&Open Saved Game...\tCtrl+O"));
+  AppendMenuW(g, MF_STRING, ID_SAVE, tr(L"&Save Game As...\tCtrl+S"));
   AppendMenuW(g, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(g, MF_STRING, ID_UNDO, L"&Undo\tCtrl+Z");
-  AppendMenuW(g, MF_STRING, ID_REDO, L"Re&do\tCtrl+Y");
-  AppendMenuW(g, MF_STRING, ID_HINT, L"&Hint\tH");
-  AppendMenuW(g, MF_STRING, ID_AUTOPLAY, L"&Move Cards to Foundations\tF3");
+  AppendMenuW(g, MF_STRING, ID_UNDO, tr(L"&Undo\tCtrl+Z"));
+  AppendMenuW(g, MF_STRING, ID_REDO, tr(L"Re&do\tCtrl+Y"));
+  AppendMenuW(g, MF_STRING, ID_HINT, tr(L"&Hint\tH"));
+  AppendMenuW(g, MF_STRING, ID_AUTOPLAY, tr(L"&Move Cards to Foundations\tF3"));
   AppendMenuW(g, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(g, MF_STRING, ID_STATS, L"&Statistics\tF4");
+  AppendMenuW(g, MF_STRING, ID_STATS, tr(L"&Statistics\tF4"));
   hStyleMenu = CreatePopupMenu();
   rebuildStyleMenu();
   hBackMenu = CreatePopupMenu();
-  for (int k = 0; k < BACK_COUNT; ++k) AppendMenuW(hBackMenu, MF_STRING, ID_BACK0 + k, BACK_NAMES[k]);
+  for (int k = 0; k < BACK_COUNT; ++k) AppendMenuW(hBackMenu, MF_STRING, ID_BACK0 + k, tr(BACK_NAMES[k]));
   hFeltMenu = CreatePopupMenu();
-  for (int k = 0; k < FELT_COUNT; ++k) AppendMenuW(hFeltMenu, MF_STRING, ID_FELT0 + k, FELT_NAMES[k]);
+  for (int k = 0; k < FELT_COUNT; ++k) AppendMenuW(hFeltMenu, MF_STRING, ID_FELT0 + k, tr(FELT_NAMES[k]));
   hOptionsMenu = CreatePopupMenu();
-  AppendMenuW(g, MF_POPUP, (UINT_PTR)hOptionsMenu, L"O&ptions");
-  AppendMenuW(g, MF_POPUP, (UINT_PTR)hStyleMenu, L"Card S&tyle");
-  AppendMenuW(g, MF_POPUP, (UINT_PTR)hBackMenu, L"Card &Back");
-  AppendMenuW(g, MF_POPUP, (UINT_PTR)hFeltMenu, L"Back&ground");
+  AppendMenuW(g, MF_POPUP, (UINT_PTR)hOptionsMenu, tr(L"O&ptions"));
+  AppendMenuW(g, MF_POPUP, (UINT_PTR)hStyleMenu, tr(L"Card S&tyle"));
+  AppendMenuW(g, MF_POPUP, (UINT_PTR)hBackMenu, tr(L"Card &Back"));
+  AppendMenuW(g, MF_POPUP, (UINT_PTR)hFeltMenu, tr(L"Back&ground"));
+  hLangMenu = CreatePopupMenu();
+  AppendMenuW(hLangMenu, MF_STRING, ID_LANG0, tr(L"&Windows Default"));
+  AppendMenuW(hLangMenu, MF_STRING, ID_LANG0 + 1, L"English");
+  AppendMenuW(hLangMenu, MF_SEPARATOR, 0, nullptr);
+  for (int k = 0; k < TR_LANGUAGE_COUNT && ID_LANG0 + 2 + k < ID_LANG_END; ++k)
+    AppendMenuW(hLangMenu, MF_STRING, ID_LANG0 + 2 + k, languageName(TR_LANGUAGES[k].locale).c_str());
+  AppendMenuW(g, MF_POPUP, (UINT_PTR)hLangMenu, L"&Language");
   AppendMenuW(g, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(g, MF_STRING, ID_EXIT, L"E&xit");
-  AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)g, L"&Game");
+  AppendMenuW(g, MF_STRING, ID_EXIT, tr(L"E&xit"));
+  AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)g, tr(L"&Game"));
 
   hGamesMenu = CreatePopupMenu();
   const auto& list = gameList();
-  for (int k = 0; k < (int)list.size(); ++k) {
-    AppendMenuW(hGamesMenu, MF_STRING, ID_GAME0 + k, menuLabel(list[k].name).c_str());
-  }
-  AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hGamesMenu, L"&Variations");
+  std::vector<int> order(list.size());
+  for (int k = 0; k < (int)list.size(); ++k) order[k] = k;
+  std::sort(order.begin(), order.end(), [&](int a, int b) {
+    return CompareStringEx(LOCALE_NAME_USER_DEFAULT, NORM_IGNORECASE, tr(list[a].name), -1, tr(list[b].name), -1,
+                           nullptr, nullptr, 0) == CSTR_LESS_THAN;
+  });
+  for (int k : order) AppendMenuW(hGamesMenu, MF_STRING, ID_GAME0 + k, menuLabel(tr(list[k].name)).c_str());
+  AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hGamesMenu, tr(L"&Variations"));
 
   HMENU h = CreatePopupMenu();
-  AppendMenuW(h, MF_STRING, ID_HELP, L"&How to Play\tF1");
+  AppendMenuW(h, MF_STRING, ID_HELP, tr(L"&How to Play\tF1"));
   AppendMenuW(h, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(h, MF_STRING, ID_ABOUT, L"&About AisleRiot Solitaire");
-  AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)h, L"&Help");
+  AppendMenuW(h, MF_STRING, ID_ABOUT, tr(L"&About AisleRiot Solitaire"));
+  AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)h, tr(L"&Help"));
 }
 
 void layoutStatus(int cw, int chgt) {
@@ -960,6 +1012,19 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                      L"Some of the pictures in \"" + want + L"\" are missing or are not PNG, BMP, GIF or JPEG files.",
                      {});
         }
+      } else if (id >= ID_LANG0 && id < ID_LANG0 + 2 + TR_LANGUAGE_COUNT && id < ID_LANG_END) {
+        languageSetting = id == ID_LANG0 ? "" : id == ID_LANG0 + 1 ? "en" : TR_LANGUAGES[id - ID_LANG0 - 2].locale;
+        regSetStr(L"Language", std::wstring(languageSetting.begin(), languageSetting.end()));
+        setLanguage(languageSetting == "en" ? "-" : languageSetting.c_str());
+        // Rebuild the menus in the new language.
+        HMENU old = hMenu;
+        buildMenu();
+        SetMenu(h, hMenu);
+        DestroyMenu(old);
+        rebuildOptionsMenu();
+        updateMenu();
+        updateStatus();
+        SetWindowTextW(h, (std::wstring(APP_NAME) + L" – " + tr(game->name())).c_str());
       } else if (id == ID_ADD_STYLES) {
         addCardStyles();
       } else if (id >= ID_OPTION0 && id < ID_OPTION0 + (int)game->optionNames().size()) {
@@ -994,8 +1059,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
           case ID_STATS: showStats(); break;
           case ID_EXIT: SendMessageW(h, WM_CLOSE, 0, 0); break;
           case ID_HELP:
-            taskDialog(APP_NAME, (std::wstring(L"How to play ") + game->name()).c_str(), game->rules(), {},
-                       CONTROLS);
+            taskDialog(APP_NAME, tr(game->name()), game->rules(), {}, CONTROLS);
             break;
           case ID_ABOUT:
             taskDialog(APP_NAME, L"AisleRiot Solitaire for Windows",
@@ -1179,6 +1243,34 @@ int cliSaveTest(const std::vector<std::wstring>& a) {
   return failures ? 1 : 0;
 }
 
+// --menus LOCALE OUT.txt : the menus as built in a language ("en" for English)
+void dumpMenu(HMENU m, int depth, std::wstring& out) {
+  for (int k = 0; k < GetMenuItemCount(m); ++k) {
+    wchar_t text[256] = L"";
+    GetMenuStringW(m, k, text, 256, MF_BYPOSITION);
+    out += std::wstring(depth * 2, L' ') + (text[0] ? text : L"----") + L"\n";
+    if (HMENU sub = GetSubMenu(m, k)) dumpMenu(sub, depth + 1, out);
+  }
+}
+
+int cliMenus(const std::vector<std::wstring>& a) {
+  if (a.size() < 4) return 2;
+  std::string loc(a[2].begin(), a[2].end());
+  setLanguage(loc == "en" ? "-" : loc.c_str());
+  buildMenu();
+  startGame(findGame(L"Klondike"), 1);
+  std::wstring out;
+  dumpMenu(hMenu, 0, out);
+  updateStatus();
+  out += L"\n" + statsText(Stats()) + L"\n";
+  FILE* f = _wfopen(a[3].c_str(), L"wb");
+  if (!f) return 4;
+  std::string u = utf8(out);
+  fwrite(u.data(), 1, u.size(), f);
+  fclose(f);
+  return 0;
+}
+
 // --icons DIR : app icon PNGs at the standard sizes
 int cliIcons(const std::vector<std::wstring>& a) {
   if (a.size() < 3) return 2;
@@ -1288,6 +1380,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     if (args[1] == L"--icons") rc = cliIcons(args);
     if (args[1] == L"--cards") rc = cliCards(args);
     if (args[1] == L"--savetest") rc = cliSaveTest(args);
+    if (args[1] == L"--menus") rc = cliMenus(args);
     if (args[1] == L"--selftest") rc = cliSelfTest(args);
     if (args[1] == L"--register-gameux") rc = GamesExplorer(true);
     if (args[1] == L"--unregister-gameux") rc = GamesExplorer(false);
@@ -1316,6 +1409,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
   view.felt = (int)std::min<DWORD>(regGet(L"", L"Background", 0), FELT_COUNT - 1);
   std::wstring style = regGetStr(L"CardStyle");
   if (!style.empty()) applyStyle(view, style, &styleSetting);  // stays Standard if the pictures are gone
+  {
+    std::wstring lang = regGetStr(L"Language");
+    languageSetting.assign(lang.begin(), lang.end());
+    setLanguage(languageSetting == "en" ? "-" : languageSetting.c_str());
+  }
   buildMenu();
 
   RECT wa;

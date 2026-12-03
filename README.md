@@ -21,6 +21,7 @@ this port here, not to GNOME.
 - **Your own card pictures:** use *Game > Card Style > Add Card Pictures...* to make a
   folder of 52 card pictures (PNG, BMP, GIF or JPEG), and it appears in the menu as
   a style.
+- **79 languages**, using GNOME AisleRiot's translations (see below).
 - Four card backs and five table colours.
 - Undo and redo, hints, auto-move to foundations, and statistics for each game.
 - Saves the game in progress when you quit, and *Game > Save Game As...* keeps as
@@ -69,6 +70,18 @@ Optional extras are `back` (otherwise your chosen card back is used) and
 `AisleRiot.exe` works as well, which is handy for installing styles for
 every user.
 
+## Languages
+
+The game starts in Windows' display language when there is a translation for
+it, and *Game > Language* changes it. The translations come from GNOME
+AisleRiot's translators: the game names, the game options and most of the
+menus, dialogs and status bar. Text this port added that AisleRiot doesn't
+have, such as the *How to Play* rules, saved games, card styles and the
+colour names, is still in English.
+
+To update the translations from a newer AisleRiot, run
+`python tools/make_translations.py PATH/TO/aisleriot/po` and rebuild.
+
 ## Building
 
 You need [MSYS2](https://www.msys2.org/) with the MinGW toolchains and NSIS:
@@ -88,6 +101,7 @@ The exe also has some command-line tools for testing:
 | --- | --- |
 | `--selftest OUT.txt [DEALS]` | Plays every game and option with a simple automatic player and checks the rules hold |
 | `--savetest DIR` | Saves and reopens a game of every kind through the saved-game file code |
+| `--menus LOCALE OUT.txt` | Writes out the menus as built in a language, to check translations |
 | `--render GAME SEED OUT.png [W H [STEPS [STYLE [BACK [FELT]]]]]` | Saves a picture of a deal |
 | `--cards STYLE OUT.png [CARDW]` | Saves a sheet of every card in a style |
 
