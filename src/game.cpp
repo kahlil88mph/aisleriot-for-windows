@@ -10,6 +10,7 @@ void Game::newDeal(uint32_t s) {
   stock = waste = -1;
   draw = 1;
   deckCards = 52;
+  expect.assign(52, 1);
   setup();
   settle();
 }
@@ -83,6 +84,7 @@ std::vector<Card> Game::shuffled(int decks, int jokers) {
   }
   for (int i = (int)d.size() - 1; i > 0; --i) std::swap(d[i], d[rng.below(i + 1)]);
   deckCards = (int)d.size();
+  expect.assign(52, decks);
   return d;
 }
 
@@ -400,7 +402,6 @@ bool Game::checkCards(std::wstring* err) const {
         ++counts[c.suit * 13 + c.rank - 1];
       ++total;
     }
-  int decks = deckCards / 52;
   if (jokers != deckCards % 52) {
     if (err) *err = L"joker count " + std::to_wstring(jokers);
     return false;
@@ -410,7 +411,7 @@ bool Game::checkCards(std::wstring* err) const {
     return false;
   }
   for (int k = 0; k < 52; ++k)
-    if (counts[k] != decks) {
+    if (counts[k] != expect[k]) {
       if (err) *err = L"card " + std::to_wstring(k) + L" appears " + std::to_wstring(counts[k]) + L" times";
       return false;
     }

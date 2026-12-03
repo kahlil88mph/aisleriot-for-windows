@@ -67,6 +67,9 @@ class Game {
   virtual ~Game() = default;
   virtual const wchar_t* name() const = 0;
   virtual const wchar_t* rules() const = 0;
+  // Variations offered under Game > Options (one of them is chosen); empty if none.
+  virtual std::vector<const wchar_t*> optionNames() const { return {}; }
+  virtual int defaultOption() const { return 0; }
 
   void newDeal(uint32_t seed);
 
@@ -99,6 +102,8 @@ class Game {
   std::vector<Pile> piles;
   std::vector<int> vars;  // [0] redeals left (-1 = unlimited), [1] base rank, rest per game
   uint32_t seed = 0;
+  int option = 0;  // index into optionNames(); set before newDeal()
+  std::vector<int> expect;  // how many of each of the 52 cards the deal holds
   int stock = -1, waste = -1;
   int draw = 1;
   int deckCards = 52;

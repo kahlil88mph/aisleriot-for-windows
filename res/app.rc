@@ -7,8 +7,8 @@
 __GDF_XML DATA "game.gdf.xml"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,1,0,0
- PRODUCTVERSION 1,1,0,0
+ FILEVERSION 1,2,0,0
+ PRODUCTVERSION 1,2,0,0
  FILEOS VOS_NT_WINDOWS32
  FILETYPE VFT_APP
 BEGIN
@@ -17,11 +17,11 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "FileDescription", "AisleRiot Solitaire"
-      VALUE "FileVersion", "1.1.0.0"
+      VALUE "FileVersion", "1.2.0.0"
       VALUE "InternalName", "AisleRiot"
       VALUE "OriginalFilename", "AisleRiot.exe"
       VALUE "ProductName", "AisleRiot Solitaire for Windows"
-      VALUE "ProductVersion", "1.1.0.0"
+      VALUE "ProductVersion", "1.2.0.0"
     END
   END
   BLOCK "VarFileInfo"

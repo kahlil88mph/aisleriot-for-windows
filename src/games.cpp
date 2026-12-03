@@ -480,6 +480,7 @@ void addBatch6(std::vector<GameInfo>& list);  // games6.cpp
 void addBatch7(std::vector<GameInfo>& list);  // games7.cpp
 void addBatch8(std::vector<GameInfo>& list);  // games8.cpp
 void addBatch9(std::vector<GameInfo>& list);  // games9.cpp
+void addBatch10(std::vector<GameInfo>& list);  // games10.cpp
 
 static std::vector<GameInfo> buildList() {
   std::vector<GameInfo> list = {
@@ -503,6 +504,7 @@ static std::vector<GameInfo> buildList() {
   addBatch7(list);
   addBatch8(list);
   addBatch9(list);
+  addBatch10(list);
   std::sort(list.begin(), list.end(),
             [](const GameInfo& a, const GameInfo& b) { return _wcsicmp(a.name, b.name) < 0; });
   return list;

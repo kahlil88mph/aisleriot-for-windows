@@ -15,16 +15,16 @@ ManifestSupportedOS all
 !include "WinVer.nsh"
 
 !define APPNAME "AisleRiot Solitaire"
-!define VERSION "1.1.0.0"
+!define VERSION "1.2.0.0"
 !define EXE "AisleRiot.exe"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\AisleRiot Solitaire"
 !define SETTINGSKEY "Software\AisleRiot for Windows"
 
 Name "${APPNAME}"
-OutFile "..\build\AisleRiot-Setup-1.1.exe"
+OutFile "..\build\AisleRiot-Setup-1.2.exe"
 InstallDir "$PROGRAMFILES\${APPNAME}"
 InstallDirRegKey HKLM "${UNINSTKEY}" "InstallLocation"
-BrandingText "${APPNAME} 1.1"
+BrandingText "${APPNAME} 1.2"
 
 VIProductVersion "${VERSION}"
 VIAddVersionKey "ProductName" "${APPNAME}"
@@ -36,7 +36,7 @@ VIAddVersionKey "LegalCopyright" ""
 !define MUI_ICON "..\res\app.ico"
 !define MUI_UNICON "..\res\app.ico"
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEPAGE_TEXT "This will install ${APPNAME}, a collection of 90 solitaire card games, on your computer.$\r$\n$\r$\nIt will be added to the Games folder alongside the games that come with Windows.$\r$\n$\r$\nClick Next to continue."
+!define MUI_WELCOMEPAGE_TEXT "This will install ${APPNAME}, a collection of 93 solitaire card games, on your computer.$\r$\n$\r$\nIt will be added to the Games folder alongside the games that come with Windows.$\r$\n$\r$\nClick Next to continue."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
 !define MUI_FINISHPAGE_RUN_TEXT "Play ${APPNAME} now"
 
@@ -80,15 +80,22 @@ Section "Install"
   ; Start > All Programs > Games, where the Windows 7 games live.
   CreateDirectory "$SMPROGRAMS\Games"
   CreateShortCut "$SMPROGRAMS\Games\${APPNAME}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0 \
-    SW_SHOWNORMAL "" "Play 90 solitaire card games"
+    SW_SHOWNORMAL "" "Play 93 solitaire card games"
 
   ; Games Explorer (Windows 7 and 8). Not present on Windows 10 and later,
   ; where this does nothing.
   nsExec::Exec '"$INSTDIR\${EXE}" --register-gameux'
 
+  ; Saved game files (*.aisleriot) open in the game.
+  WriteRegStr HKLM "Software\Classes\.aisleriot" "" "AisleRiot.SavedGame"
+  WriteRegStr HKLM "Software\Classes\AisleRiot.SavedGame" "" "AisleRiot Saved Game"
+  WriteRegStr HKLM "Software\Classes\AisleRiot.SavedGame\DefaultIcon" "" "$INSTDIR\${EXE},0"
+  WriteRegStr HKLM "Software\Classes\AisleRiot.SavedGame\shell\open\command" "" '"$INSTDIR\${EXE}" "%1"'
+  ${RefreshShellIcons}
+
   ; Programs and Features.
   WriteRegStr HKLM "${UNINSTKEY}" "DisplayName" "${APPNAME}"
-  WriteRegStr HKLM "${UNINSTKEY}" "DisplayVersion" "1.1"
+  WriteRegStr HKLM "${UNINSTKEY}" "DisplayVersion" "1.2"
   WriteRegStr HKLM "${UNINSTKEY}" "DisplayIcon" "$INSTDIR\${EXE},0"
   WriteRegStr HKLM "${UNINSTKEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKLM "${UNINSTKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
@@ -118,6 +125,13 @@ Section "Uninstall"
   RMDir "$INSTDIR"
 
   DeleteRegKey HKLM "${UNINSTKEY}"
+  DeleteRegKey HKLM "Software\Classes\AisleRiot.SavedGame"
+  ReadRegStr $0 HKLM "Software\Classes\.aisleriot" ""
+  ${If} $0 == "AisleRiot.SavedGame"
+    DeleteRegKey HKLM "Software\Classes\.aisleriot"
+  ${EndIf}
+  ${un.RefreshShellIcons}
+  ; Saved games in Saved Games\AisleRiot are the player's and are kept.
   ; Statistics and settings are per user (HKCU\${SETTINGSKEY}) and are kept,
   ; like the Windows games keep theirs.
 SectionEnd

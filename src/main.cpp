@@ -4,6 +4,8 @@
 #include <commctrl.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shobjidl.h>
+#include <knownfolders.h>
 #include <gdiplus.h>
 
 #include <algorithm>
@@ -25,8 +27,10 @@ namespace {
 
 enum : int {
   ID_NEW = 100, ID_RESTART, ID_UNDO, ID_REDO, ID_HINT, ID_AUTOPLAY, ID_STATS, ID_EXIT, ID_HELP, ID_ABOUT,
-  ID_ADD_STYLES, ID_BACK0 = 200, ID_FELT0 = 220, ID_STYLE0 = 240, ID_GAME0 = 300
+  ID_ADD_STYLES, ID_SAVE, ID_OPEN, ID_BACK0 = 200, ID_FELT0 = 220, ID_STYLE0 = 240, ID_GAME0 = 300,
+  ID_OPTION0 = 400, ID_LANG0 = 420
 };
+const int MAX_OPTIONS = ID_LANG0 - ID_OPTION0;
 enum : UINT_PTR { TIMER_CLOCK = 1, TIMER_HINT = 2 };
 enum : int { BTN_PLAY = 1001, BTN_RESTART, BTN_KEEP, BTN_RESET };
 
@@ -43,7 +47,8 @@ const wchar_t* const CONTROLS =
 
 HINSTANCE hInst;
 HWND hwnd, hStatus;
-HMENU hMenu, hGamesMenu, hBackMenu, hFeltMenu, hStyleMenu;
+HMENU hMenu, hGamesMenu, hBackMenu, hFeltMenu, hStyleMenu, hOptionsMenu;
+const wchar_t* const SAVE_EXT = L"aisleriot";  // saved game files: *.aisleriot
 std::vector<std::wstring> imageStyles;  // folders listed in the Card Style menu
 std::wstring styleSetting = L"Standard";  // a built-in style name or a folder path
 std::unique_ptr<Game> game;
@@ -227,6 +232,21 @@ void updateMenu() {
   CheckMenuRadioItem(hFeltMenu, ID_FELT0, ID_FELT0 + FELT_COUNT - 1, ID_FELT0 + view.felt, MF_BYCOMMAND);
   EnableMenuItem(hMenu, ID_UNDO, MF_BYCOMMAND | (!undoStack.empty() && !over ? MF_ENABLED : MF_GRAYED));
   EnableMenuItem(hMenu, ID_REDO, MF_BYCOMMAND | (!redoStack.empty() && !over ? MF_ENABLED : MF_GRAYED));
+  EnableMenuItem(hMenu, ID_SAVE, MF_BYCOMMAND | (!over ? MF_ENABLED : MF_GRAYED));
+}
+
+// The Options menu lists the current game's variations, if it has any.
+void rebuildOptionsMenu() {
+  if (!hOptionsMenu || !game) return;
+  while (GetMenuItemCount(hOptionsMenu) > 0) DeleteMenu(hOptionsMenu, 0, MF_BYPOSITION);
+  auto names = game->optionNames();
+  int n = std::min((int)names.size(), MAX_OPTIONS);
+  for (int k = 0; k < n; ++k) AppendMenuW(hOptionsMenu, MF_STRING, ID_OPTION0 + k, names[k]);
+  if (n > 0) CheckMenuRadioItem(hOptionsMenu, ID_OPTION0, ID_OPTION0 + n - 1, ID_OPTION0 + game->option, MF_BYCOMMAND);
+  // Gray the Options item out when the game has nothing to choose.
+  HMENU g = GetSubMenu(hMenu, 0);
+  for (int k = 0; k < GetMenuItemCount(g); ++k)
+    if (GetSubMenu(g, k) == hOptionsMenu) EnableMenuItem(g, k, MF_BYPOSITION | (n > 0 ? MF_ENABLED : MF_GRAYED));
 }
 
 void clearHint() {
@@ -245,9 +265,13 @@ uint32_t randomSeed() {
   return (uint32_t)(x % 999999) + 1;
 }
 
-void startGame(int idx, uint32_t seed) {
+// `opt` is the game option to play, or -1 for the one last chosen for this game.
+void startGame(int idx, uint32_t seed, int opt = -1) {
   gameIdx = idx;
   game = gameList()[idx].make();
+  int nopt = (int)game->optionNames().size();
+  if (opt < 0) opt = (int)regGet(L"Options", gameList()[idx].name, (DWORD)game->defaultOption());
+  game->option = nopt > 0 && opt >= 0 && opt < nopt ? opt : game->defaultOption();
   game->newDeal(seed);
   undoStack.clear();
   redoStack.clear();
@@ -260,6 +284,7 @@ void startGame(int idx, uint32_t seed) {
   view.layout(*game, boardW, boardH);
   regSetStr(L"GameName", gameList()[idx].name);
   SetWindowTextW(hwnd, (std::wstring(APP_NAME) + L" – " + game->name()).c_str());
+  rebuildOptionsMenu();
   updateMenu();
   updateStatus();
   invalidate();
@@ -279,7 +304,7 @@ void newGame() {
 
 void restartGame() {
   abandon();
-  startGame(gameIdx, game->seed);
+  startGame(gameIdx, game->seed, game->option);
 }
 
 void checkEnd() {
@@ -399,13 +424,11 @@ void showStats() {
 
 // ------------------------------------------------------------ saved game
 
-void saveInProgress() {
-  if (!game || !started || over) {
-    regDelete(L"SavedGame");
-    return;
-  }
-  regSetStr(L"SavedGameName", gameList()[gameIdx].name);
-  std::vector<uint8_t> d = {'A', 'R', 2, 0};
+// A game in progress, as bytes: "AR", format 3, the game option, then the
+// deal number, seconds played, moves made and the cards. Format 2 (version
+// 1.1) had no option byte.
+std::vector<uint8_t> packGame() {
+  std::vector<uint8_t> d = {'A', 'R', 3, (uint8_t)game->option};
   auto u32 = [&d](uint32_t v) {
     for (int b = 0; b < 4; ++b) d.push_back((uint8_t)(v >> (8 * b)));
   };
@@ -414,6 +437,44 @@ void saveInProgress() {
   u32((uint32_t)movesMade);
   auto body = game->serialize();
   d.insert(d.end(), body.begin(), body.end());
+  return d;
+}
+
+// Starts game `gi` from packGame() bytes; false (and nothing changed) if
+// they don't make sense.
+bool unpackGame(int gi, const std::vector<uint8_t>& d) {
+  if (gi < 0 || d.size() < 16 || d[0] != 'A' || d[1] != 'R' || (d[2] != 2 && d[2] != 3)) return false;
+  auto u32 = [&d](size_t at) {
+    uint32_t v = 0;
+    for (int b = 0; b < 4; ++b) v |= (uint32_t)d[at + b] << (8 * b);
+    return v;
+  };
+  auto g = gameList()[gi].make();
+  int opt = d[2] == 3 ? d[3] : (int)regGet(L"Options", gameList()[gi].name, (DWORD)g->defaultOption());
+  if (opt >= std::max<int>(1, (int)g->optionNames().size())) return false;
+  g->option = opt;
+  g->newDeal(u32(4));
+  std::vector<uint8_t> body(d.begin() + 16, d.end());
+  if (!g->deserialize(body)) return false;
+  startGame(gi, u32(4), opt);
+  game->deserialize(body);
+  elapsed = (int)u32(8);
+  movesMade = (int)u32(12);
+  started = true;
+  updateMenu();
+  updateStatus();
+  invalidate();
+  return true;
+}
+
+// The game in progress is kept in the registry when the program closes.
+void saveInProgress() {
+  if (!game || !started || over) {
+    regDelete(L"SavedGame");
+    return;
+  }
+  regSetStr(L"SavedGameName", gameList()[gameIdx].name);
+  auto d = packGame();
   regSetRaw(L"", L"SavedGame", REG_BINARY, d.data(), (DWORD)d.size());
 }
 
@@ -422,25 +483,130 @@ bool resumeSaved() {
   std::wstring name = regGetStr(L"SavedGameName");
   regDelete(L"SavedGame");
   regDelete(L"SavedGameName");
-  int gi = name.empty() ? -1 : findGame(name);
-  if (d.size() < 16 || d[0] != 'A' || d[1] != 'R' || d[2] != 2 || gi < 0) return false;
-  d[3] = (uint8_t)gi;
-  auto u32 = [&d](size_t at) {
-    uint32_t v = 0;
-    for (int b = 0; b < 4; ++b) v |= (uint32_t)d[at + b] << (8 * b);
-    return v;
-  };
-  startGame(d[3], u32(4));
-  if (!game->deserialize(std::vector<uint8_t>(d.begin() + 16, d.end()))) {
-    startGame(d[3], u32(4));
+  return !name.empty() && unpackGame(findGame(name), d);
+}
+
+// ------------------------------------------------------------ saved game files
+
+// A saved game file: "ARSG", file version 1, the game's name (UTF-16, with
+// a 16-bit length), then packGame() bytes.
+const char SAVE_MAGIC[4] = {'A', 'R', 'S', 'G'};
+
+// Saved Games\AisleRiot, created if need be.
+std::wstring savedGamesDir() {
+  PWSTR p = nullptr;
+  std::wstring dir;
+  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_SavedGames, KF_FLAG_CREATE, nullptr, &p))) dir = p;
+  CoTaskMemFree(p);
+  if (dir.empty()) return dir;
+  dir += L"\\AisleRiot";
+  SHCreateDirectoryExW(nullptr, dir.c_str(), nullptr);
+  return dir;
+}
+
+bool writeSaveFile(const std::wstring& path) {
+  std::vector<uint8_t> d(SAVE_MAGIC, SAVE_MAGIC + 4);
+  d.push_back(1);
+  std::wstring name = gameList()[gameIdx].name;
+  d.push_back((uint8_t)(name.size() & 0xFF));
+  d.push_back((uint8_t)(name.size() >> 8));
+  for (wchar_t c : name) {
+    d.push_back((uint8_t)(c & 0xFF));
+    d.push_back((uint8_t)(c >> 8));
+  }
+  auto body = packGame();
+  d.insert(d.end(), body.begin(), body.end());
+  FILE* f = _wfopen(path.c_str(), L"wb");
+  if (!f) return false;
+  bool ok = fwrite(d.data(), 1, d.size(), f) == d.size();
+  return fclose(f) == 0 && ok;
+}
+
+// Loads a saved game file into play. On failure, says why in `err`.
+bool readSaveFile(const std::wstring& path, std::wstring& err) {
+  FILE* f = _wfopen(path.c_str(), L"rb");
+  if (!f) {
+    err = L"The file could not be opened.";
     return false;
   }
-  elapsed = (int)u32(8);
-  movesMade = (int)u32(12);
-  started = true;
-  updateStatus();
-  invalidate();
+  std::vector<uint8_t> d;
+  uint8_t buf[4096];
+  for (size_t n; (n = fread(buf, 1, sizeof buf, f)) > 0 && d.size() < (1u << 20);) d.insert(d.end(), buf, buf + n);
+  fclose(f);
+  if (d.size() < 7 || !std::equal(SAVE_MAGIC, SAVE_MAGIC + 4, d.begin()) || d[4] != 1) {
+    err = L"This is not an AisleRiot saved game.";
+    return false;
+  }
+  size_t len = d[5] | (d[6] << 8), at = 7;
+  if (d.size() < at + 2 * len) {
+    err = L"This saved game is damaged.";
+    return false;
+  }
+  std::wstring name;
+  for (size_t k = 0; k < len; ++k, at += 2) name += (wchar_t)(d[at] | (d[at + 1] << 8));
+  int gi = findGame(name);
+  if (gi < 0) {
+    err = L"This saved game is for \"" + name + L"\", which this version does not have.";
+    return false;
+  }
+  abandon();
+  if (!unpackGame(gi, std::vector<uint8_t>(d.begin() + at, d.end()))) {
+    err = L"This saved game is damaged.";
+    return false;
+  }
   return true;
+}
+
+// Runs a Save or Open dialog that starts in Saved Games\AisleRiot.
+std::wstring fileDialog(bool save) {
+  std::wstring result;
+  IFileDialog* dlg = nullptr;
+  if (FAILED(CoCreateInstance(save ? CLSID_FileSaveDialog : CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                              save ? IID_IFileSaveDialog : IID_IFileOpenDialog, (void**)&dlg)))
+    return result;
+  std::wstring filterName = L"AisleRiot saved games", filterSpec = std::wstring(L"*.") + SAVE_EXT;
+  COMDLG_FILTERSPEC spec[] = {{filterName.c_str(), filterSpec.c_str()}};
+  dlg->SetFileTypes(1, spec);
+  dlg->SetDefaultExtension(SAVE_EXT);
+  std::wstring dir = savedGamesDir();
+  IShellItem* folder = nullptr;
+  if (!dir.empty() && SUCCEEDED(SHCreateItemFromParsingName(dir.c_str(), nullptr, IID_IShellItem, (void**)&folder))) {
+    dlg->SetDefaultFolder(folder);
+    folder->Release();
+  }
+  if (save) {
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    wchar_t stamp[32];
+    swprintf(stamp, 32, L" %04d-%02d-%02d %02d.%02d", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute);
+    dlg->SetFileName((std::wstring(game->name()) + stamp).c_str());
+  }
+  IShellItem* item = nullptr;
+  PWSTR path = nullptr;
+  if (SUCCEEDED(dlg->Show(hwnd)) && SUCCEEDED(dlg->GetResult(&item))) {
+    if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) result = path;
+    CoTaskMemFree(path);
+    item->Release();
+  }
+  dlg->Release();
+  return result;
+}
+
+void saveGameAs() {
+  if (!game || over) return;
+  bool wasRunning = started;
+  std::wstring path = fileDialog(true);
+  if (path.empty()) return;
+  if (!writeSaveFile(path))
+    taskDialog(APP_NAME, L"The game could not be saved", L"Check that you can write to " + path + L".", {});
+  started = wasRunning;
+}
+
+void openSavedGame(std::wstring path = L"") {
+  if (path.empty()) path = fileDialog(false);
+  if (path.empty()) return;
+  std::wstring err;
+  if (!readSaveFile(path, err)) taskDialog(APP_NAME, L"The saved game could not be opened", err, {});
 }
 
 // ------------------------------------------------------------ mouse
@@ -648,6 +814,9 @@ void buildMenu() {
   AppendMenuW(g, MF_STRING, ID_NEW, L"&New Game\tF2");
   AppendMenuW(g, MF_STRING, ID_RESTART, L"&Restart This Game");
   AppendMenuW(g, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(g, MF_STRING, ID_OPEN, L"&Open Saved Game...\tCtrl+O");
+  AppendMenuW(g, MF_STRING, ID_SAVE, L"&Save Game As...\tCtrl+S");
+  AppendMenuW(g, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(g, MF_STRING, ID_UNDO, L"&Undo\tCtrl+Z");
   AppendMenuW(g, MF_STRING, ID_REDO, L"Re&do\tCtrl+Y");
   AppendMenuW(g, MF_STRING, ID_HINT, L"&Hint\tH");
@@ -660,6 +829,8 @@ void buildMenu() {
   for (int k = 0; k < BACK_COUNT; ++k) AppendMenuW(hBackMenu, MF_STRING, ID_BACK0 + k, BACK_NAMES[k]);
   hFeltMenu = CreatePopupMenu();
   for (int k = 0; k < FELT_COUNT; ++k) AppendMenuW(hFeltMenu, MF_STRING, ID_FELT0 + k, FELT_NAMES[k]);
+  hOptionsMenu = CreatePopupMenu();
+  AppendMenuW(g, MF_POPUP, (UINT_PTR)hOptionsMenu, L"O&ptions");
   AppendMenuW(g, MF_POPUP, (UINT_PTR)hStyleMenu, L"Card S&tyle");
   AppendMenuW(g, MF_POPUP, (UINT_PTR)hBackMenu, L"Card &Back");
   AppendMenuW(g, MF_POPUP, (UINT_PTR)hFeltMenu, L"Back&ground");
@@ -791,6 +962,12 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
       } else if (id == ID_ADD_STYLES) {
         addCardStyles();
+      } else if (id >= ID_OPTION0 && id < ID_OPTION0 + (int)game->optionNames().size()) {
+        if (id - ID_OPTION0 != game->option) {
+          abandon();
+          regSet(L"Options", gameList()[gameIdx].name, (DWORD)(id - ID_OPTION0));
+          startGame(gameIdx, randomSeed(), id - ID_OPTION0);
+        }
       } else if (id >= ID_GAME0 && id < ID_GAME0 + (int)gameList().size()) {
         abandon();
         startGame(id - ID_GAME0, randomSeed());
@@ -807,6 +984,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
       } else {
         switch (id) {
           case ID_NEW: newGame(); break;
+          case ID_SAVE: saveGameAs(); break;
+          case ID_OPEN: openSavedGame(); break;
           case ID_RESTART: restartGame(); break;
           case ID_UNDO: undo(); break;
           case ID_REDO: redo(); break;
@@ -820,7 +999,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             break;
           case ID_ABOUT:
             taskDialog(APP_NAME, L"AisleRiot Solitaire for Windows",
-                       L"Version 1.1\n\nA native Windows collection of patience games, based on the games in "
+                       L"Version 1.2\n\nA native Windows collection of patience games, based on the games in "
                        L"GNOME AisleRiot.\n\n" +
                            std::to_wstring(gameList().size()) +
                            L" games included.\n\nFree software under the GNU General Public License, version 3 "
@@ -964,6 +1143,42 @@ int cliCards(const std::vector<std::wstring>& a) {
   return savePng(bmp, a[3]) ? 0 : 4;
 }
 
+// --savetest DIR : for every game and option, play a few moves, save the game
+// to a file in DIR with the real save code, load it back and compare.
+int cliSaveTest(const std::vector<std::wstring>& a) {
+  if (a.size() < 3) return 2;
+  int failures = 0;
+  std::wstring out;
+  for (int gi = 0; gi < (int)gameList().size(); ++gi) {
+    int nopt = std::max<int>(1, (int)gameList()[gi].make()->optionNames().size());
+    for (int opt = 0; opt < nopt; ++opt) {
+      startGame(gi, 4242, opt);
+      std::unordered_set<uint64_t> seen{game->hash()};
+      for (int k = 0; k < 15 && greedyStep(*game, seen); ++k) {
+      }
+      started = true;
+      elapsed = 77 + gi;
+      movesMade = 15;
+      uint64_t h = game->hash();
+      std::wstring path = a[2] + L"\\t" + std::to_wstring(gi) + L"_" + std::to_wstring(opt) + L".aisleriot";
+      std::wstring err;
+      bool ok = writeSaveFile(path);
+      startGame((gi + 1) % (int)gameList().size(), 1);  // something else in between
+      ok = ok && readSaveFile(path, err);
+      ok = ok && gameIdx == gi && game->option == opt && game->hash() == h && elapsed == 77 + gi && movesMade == 15;
+      DeleteFileW(path.c_str());
+      if (!ok) {
+        ++failures;
+        out += std::wstring(gameList()[gi].name) + L" option " + std::to_wstring(opt) + L": FAIL " + err + L"\n";
+      }
+    }
+  }
+  out += failures ? L"FAILED\n" : L"ALL OK\n";
+  std::string u = utf8(out);
+  fwrite(u.data(), 1, u.size(), stdout);
+  return failures ? 1 : 0;
+}
+
 // --icons DIR : app icon PNGs at the standard sizes
 int cliIcons(const std::vector<std::wstring>& a) {
   if (a.size() < 3) return 2;
@@ -984,11 +1199,15 @@ int cliSelfTest(const std::vector<std::wstring>& a) {
   int deals = a.size() > 3 ? _wtoi(a[3].c_str()) : 50;
   std::wstring out;
   int failures = 0;
-  for (const auto& info : gameList()) {
+  for (const auto& info : gameList())
+  for (int opt = 0, nopt = std::max<int>(1, (int)info.make()->optionNames().size()); opt < nopt; ++opt) {
+    std::wstring label = info.name;
+    if (nopt > 1) label += std::wstring(L" / ") + info.make()->optionNames()[opt];
     int wins = 0, totalSteps = 0;
     std::wstring err;
     for (int s = 1; s <= deals && err.empty(); ++s) {
       auto g = info.make();
+      g->option = opt;
       g->newDeal((uint32_t)s);
       if (std::wstring(g->name()) != info.name) err = L"name mismatch";
       if (err.empty() && !g->checkCards(&err)) err = L"deal: " + err;
@@ -997,9 +1216,11 @@ int cliSelfTest(const std::vector<std::wstring>& a) {
         auto bytes = g->serialize();
         uint64_t h = g->hash();
         auto g2 = info.make();
+        g2->option = opt;
         g2->newDeal((uint32_t)s);
         if (!g2->deserialize(bytes) || g2->hash() != h) err = L"serialize round-trip";
         auto g3 = info.make();
+        g3->option = opt;
         g3->newDeal((uint32_t)s);
         if (g3->hash() != h) err = L"deal not deterministic";
       }
@@ -1035,7 +1256,7 @@ int cliSelfTest(const std::vector<std::wstring>& a) {
       if (!err.empty()) err = L"deal " + std::to_wstring(s) + L": " + err;
     }
     wchar_t line[256];
-    swprintf(line, 256, L"%-20ls %s  greedy wins %3d/%d  avg steps %d  %ls\n", info.name,
+    swprintf(line, 256, L"%-38ls %s  greedy wins %3d/%d  avg steps %d  %ls\n", label.c_str(),
              err.empty() ? "ok  " : "FAIL", wins, deals, deals ? totalSteps / deals : 0, err.c_str());
     out += line;
     if (!err.empty()) ++failures;
@@ -1066,6 +1287,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     if (args[1] == L"--render") rc = cliRender(args);
     if (args[1] == L"--icons") rc = cliIcons(args);
     if (args[1] == L"--cards") rc = cliCards(args);
+    if (args[1] == L"--savetest") rc = cliSaveTest(args);
     if (args[1] == L"--selftest") rc = cliSelfTest(args);
     if (args[1] == L"--register-gameux") rc = GamesExplorer(true);
     if (args[1] == L"--unregister-gameux") rc = GamesExplorer(false);
@@ -1103,7 +1325,15 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
                   wa.top + (wa.bottom - wa.top - wh) / 2, ww, wh, nullptr, hMenu, inst, nullptr);
   if (!hwnd) return 1;
 
-  if (!resumeSaved()) {
+  CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+  // A saved game file given on the command line (double-clicked in Explorer).
+  std::wstring openErr;
+  bool opened = false;
+  if (args.size() > 1 && GetFileAttributesW(args[1].c_str()) != INVALID_FILE_ATTRIBUTES &&
+      !(GetFileAttributesW(args[1].c_str()) & FILE_ATTRIBUTE_DIRECTORY)) {
+    opened = readSaveFile(args[1], openErr);
+  }
+  if (!opened && !resumeSaved()) {
     int idx = std::max(0, findGame(regGetStr(L"GameName")));
     if (args.size() > 1 && findGame(args[1]) >= 0) idx = findGame(args[1]);
     startGame(idx, randomSeed());
@@ -1111,11 +1341,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
   if (regGet(L"", L"Maximized", 0)) show = SW_SHOWMAXIMIZED;
   ShowWindow(hwnd, show);
   UpdateWindow(hwnd);
+  if (!openErr.empty()) taskDialog(APP_NAME, L"The saved game could not be opened", openErr, {});
 
   ACCEL acc[] = {
       {FVIRTKEY, VK_F2, ID_NEW},          {FVIRTKEY | FCONTROL, 'N', ID_NEW}, {FVIRTKEY | FCONTROL, 'Z', ID_UNDO},
       {FVIRTKEY | FCONTROL, 'Y', ID_REDO}, {FVIRTKEY, 'H', ID_HINT},          {FVIRTKEY, VK_F3, ID_AUTOPLAY},
-      {FVIRTKEY, VK_F4, ID_STATS},        {FVIRTKEY, VK_F1, ID_HELP},
+      {FVIRTKEY, VK_F4, ID_STATS},        {FVIRTKEY, VK_F1, ID_HELP},         {FVIRTKEY | FCONTROL, 'S', ID_SAVE},
+      {FVIRTKEY | FCONTROL, 'O', ID_OPEN},
   };
   HACCEL hAcc = CreateAcceleratorTableW(acc, (int)(sizeof acc / sizeof acc[0]));
   MSG m;

@@ -33,5 +33,5 @@ esac
 
 if [ "$what" = all ] || [ "$what" = installer ]; then
   /c/msys64/mingw64/bin/makensis -V2 installer/aisleriot.nsi
-  echo "built build/AisleRiot-Setup-1.1.exe"
+  echo "built build/AisleRiot-Setup-1.2.exe"
 fi

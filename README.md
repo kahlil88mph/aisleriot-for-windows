@@ -13,8 +13,9 @@ this port here, not to GNOME.
 
 ## Features
 
-- **90 games**, from Accordion to Zebra (list below). Klondike, FreeCell and Spider
-  are left out because Windows already includes them.
+- **93 games**, from Accordion to Zebra (list below), including Klondike, FreeCell
+  and Spider. *Game > Options* has AisleRiot's variations for the games that offer
+  them, such as three-card deals in Klondike and one- or two-suit Spider.
 - **Three built-in card styles:** Standard, Classic (flat, bold colours) and Glass
   (shaded, glossy). All the art is drawn by the program.
 - **Your own card pictures:** use *Game > Card Style > Add Card Pictures...* to make a
@@ -22,7 +23,9 @@ this port here, not to GNOME.
   a style.
 - Four card backs and five table colours.
 - Undo and redo, hints, auto-move to foundations, and statistics for each game.
-- Saves the game in progress when you quit.
+- Saves the game in progress when you quit, and *Game > Save Game As...* keeps as
+  many games as you like in your Saved Games folder (`Saved Games\AisleRiot`).
+  Open them again with *Game > Open Saved Game...*, or by double-clicking them.
 - Shows up in the Windows 7 Games Explorer, and in Start > All Programs > Games.
 - One small exe with no dependencies. It runs on Windows 7, 8, 10 and 11, in
   32-bit and 64-bit builds.
@@ -36,7 +39,7 @@ Every card in each style: [Standard](docs/cards-standard.png),
 
 ## Install
 
-Download `AisleRiot-Setup-1.1.exe` from the
+Download `AisleRiot-Setup-1.2.exe` from the
 [Releases](../../releases) page and run it. It installs the 64-bit or 32-bit
 build to match your Windows, and upgrades an earlier version in place, keeping
 your statistics and settings.
@@ -77,13 +80,14 @@ pacman -S mingw-w64-x86_64-gcc mingw-w64-i686-gcc mingw-w64-x86_64-nsis
 ```
 
 The output goes to `build/x64/AisleRiot.exe`, `build/x86/AisleRiot.exe` and
-`build/AisleRiot-Setup-1.1.exe`.
+`build/AisleRiot-Setup-1.2.exe`.
 
 The exe also has some command-line tools for testing:
 
 | Command | What it does |
 | --- | --- |
-| `--selftest OUT.txt [DEALS]` | Plays every game with a simple automatic player and checks the rules hold |
+| `--selftest OUT.txt [DEALS]` | Plays every game and option with a simple automatic player and checks the rules hold |
+| `--savetest DIR` | Saves and reopens a game of every kind through the saved-game file code |
 | `--render GAME SEED OUT.png [W H [STEPS [STYLE [BACK [FELT]]]]]` | Saves a picture of a deal |
 | `--cards STYLE OUT.png [CARDW]` | Saves a sheet of every card in a style |
 
@@ -93,12 +97,12 @@ Accordion, Aces Up, Agnes, Athena, Auld Lang Syne, Aunt Mary, Australian
 Patience, Backbone, Baker's Dozen, Baker's Game, Bear River, Beleaguered Castle,
 Block Ten, Bristol, Camelot, Canfield, Carpet, Chessboard, Clock, Cover, Cruel,
 Diamond Mine, Doublets, Eagle Wing, Easthaven, Eight Off, Elevator, Eliminator,
-Escalator, First Law, Fortress, Fortunes, Forty Thieves, Fourteen, Gaps, Gay
+Escalator, First Law, Fortress, Fortunes, Forty Thieves, Fourteen, FreeCell, Gaps, Gay
 Gordons, Giant, Glenwood, Gold Mine, Golf, Gypsy, Hamilton, Helsinki, Hopscotch,
-Isabel, Jamestown, Jumbo, Kansas, King Albert, King's Audience, Labyrinth, Lady
+Isabel, Jamestown, Jumbo, Kansas, King Albert, King's Audience, Klondike, Labyrinth, Lady
 Jane, Maze, Monte Carlo, Napoleon's Tomb, Neighbor, Odessa, Osmosis, Peek, Pile
 On, Plait, Poker, Pyramid, Quatorze, Royal East, Saratoga, Scorpion, Scuffle,
-Seahaven Towers, Sir Tommy, Spider Three Decks, Spiderette, Straight Up, Streets
+Seahaven Towers, Sir Tommy, Spider, Spider Three Decks, Spiderette, Straight Up, Streets
 and Alleys, Ten Across, Terrace, Thieves, Thirteen, Thumb and Pouch, Treize,
 Triple Peaks, Union Square, Valentine, Wall, Westhaven, Whitehead, Will o' the
 Wisp, Yield, Yukon, Zebra.
