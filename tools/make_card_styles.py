@@ -120,6 +120,8 @@ def main():
     ap.add_argument("out", nargs="?", default=os.path.join("build", "Card Styles"))
     ap.add_argument("--width", type=int, default=200, help="card picture width in pixels")
     args = ap.parse_args()
+    # Some titles aren't in the Windows console's code page.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
     oxipng = shutil.which("oxipng")
     for theme, title in THEMES.items():

@@ -257,6 +257,8 @@ void updateStatus() {
 }
 
 bool canUndo() { return !undoStack.empty() && !over; }
+// A saved or resumed game has no undo history but can still be restarted.
+bool canRestart() { return !over && (!undoStack.empty() || movesMade > 0); }
 bool canRedo() { return !redoStack.empty() && !over; }
 bool canDealNow() { return game && game->stock >= 0 && !over && game->canDeal(); }
 
@@ -272,7 +274,7 @@ void updateMenu() {
   checkLanguageMenu();
   enable(ID_UNDO, canUndo());
   enable(ID_REDO, canRedo());
-  enable(ID_RESTART, canUndo());
+  enable(ID_RESTART, canRestart());
   enable(ID_DEAL, canDealNow());
   enable(ID_HINT, game && !over);
   enable(ID_AUTOPLAY, game && !over);
@@ -1264,7 +1266,7 @@ void syncToolbar() {
   auto enable = [](int id, bool on) { SendMessageW(hToolbar, TB_ENABLEBUTTON, id, MAKELONG(on ? 1 : 0, 0)); };
   enable(ID_UNDO, canUndo());
   enable(ID_REDO, canRedo());
-  enable(ID_RESTART, canUndo());
+  enable(ID_RESTART, canRestart());
   enable(ID_DEAL, canDealNow());
   enable(ID_HINT, game && !over);
   SendMessageW(hToolbar, TB_HIDEBUTTON, ID_DEAL, MAKELONG(!(game && game->stock >= 0), 0));
@@ -1854,6 +1856,14 @@ int cliUiTest(const std::vector<std::wstring>& a) {
   expect(undoStack.size() == 1, L"Deal deals");
   expect(!grayed(ID_RESTART) && !grayed(ID_UNDO), L"Restart and Undo enabled after a move");
   expect(grayed(ID_OPTION0), L"options grayed once the game has started");
+  {
+    std::vector<uint8_t> saved = packGame();
+    startGame(freecell, 1);
+    expect(unpackGame(klondike, saved), L"a saved Klondike game opens");
+    updateMenu();
+    expect(undoStack.empty() && !grayed(ID_RESTART), L"Restart enabled in an opened saved game");
+    expect(grayed(ID_OPTION0), L"options grayed in an opened saved game");
+  }
 
   startGame(freecell, 7);
   expect(!present(hControlMenu, ID_DEAL), L"FreeCell has no Control > Deal");
