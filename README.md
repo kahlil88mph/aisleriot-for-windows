@@ -14,16 +14,19 @@ this port here, not to GNOME.
 ## Features
 
 - **93 games**, from Accordion to Zebra (list below), including Klondike, FreeCell
-  and Spider. *Game > Options* has AisleRiot's variations for the games that offer
-  them, such as three-card deals in Klondike and one- or two-suit Spider.
+  and Spider. The menu named after the game has AisleRiot's variations for the games
+  that offer them, such as three-card deals in Klondike and one- or two-suit Spider.
+- **AisleRiot's menus, toolbar and shortcuts:** *Game*, *View*, *Control*, the
+  game's own menu and *Help*, laid out as in GNOME AisleRiot, with *Select Game...*,
+  *Recently Played*, *Fullscreen*, *Click to Move* and AisleRiot's sounds.
 - **Three built-in card styles:** Standard, Classic (flat, bold colours) and Glass
   (shaded, glossy). All the art is drawn by the program.
-- **GNOME AisleRiot's 26 card themes**, from Adler to XSkat, in *Game > Card Style*
+- **GNOME AisleRiot's 26 card themes**, from Adler to XSkat, in *View > Card Style*
   ([see them all](docs/aisleriot-card-styles.png)).
-- **Your own card pictures:** use *Game > Card Style > Add Card Pictures...* to make a
+- **Your own card pictures:** use *View > Card Style > Add Card Pictures...* to make a
   folder of 52 card pictures (PNG, BMP, GIF or JPEG), and it appears in the menu as
   a style.
-- **79 languages**, using GNOME AisleRiot's translations (see below).
+- **81 languages**, using GNOME AisleRiot's translations (see below).
 - Four card backs and five table colours.
 - Undo and redo, hints, auto-move to foundations, and statistics for each game.
 - Saves the game in progress when you quit, and *Game > Save Game As...* keeps as
@@ -68,14 +71,32 @@ your statistics and settings.
 
 ## How to play
 
-Drag cards to move them. Double-click a card to send it to a foundation, or
-right-click to send every card that can go. Press **H** for a hint, **Ctrl+Z** to
-undo and **F2** for a new game. *Help > How to Play* shows the rules of the
-current game.
+Drag cards to move them, or turn on *Control > Click to Move* to click a card and
+then the place it should go. Double-click a card to send it to a foundation, or
+right-click to send every card that can go. *Help* has the rules of the current
+game, under its name.
+
+The menus follow GNOME AisleRiot's:
+
+| Menu | Items |
+| --- | --- |
+| Game | New, Restart, Statistics, Select Game..., Recently Played; Open Saved Game..., Save Game As...; Close |
+| View | Fullscreen, Toolbar, Statusbar; Card Style, Card Back, Background; Language |
+| Control | Undo Move, Redo Move, Deal, Hint, Move Cards to Foundations; Click to Move, Sound |
+| *(the game's name)* | the game's options |
+| Help | Contents, *(the game's name)*, Keyboard Shortcuts, About |
+
+Open and Save, Card Back, Background, Language and Move Cards to Foundations are
+this version's own; the rest are AisleRiot's, as are their shortcuts: **Ctrl+N** new
+game, **Ctrl+O** select game, **Ctrl+Z** and **Ctrl+Shift+Z** undo and redo,
+**Ctrl+D** deal, **Ctrl+H** hint, **F11** fullscreen, **F1** help, **Shift+F1** help
+for this game and **Ctrl+W** close. **F3** moves cards to the foundations,
+**Ctrl+S** saves and **Ctrl+Shift+O** opens a saved game. The Windows games' **F2**,
+**H**, **Ctrl+Y** and **F4** work too.
 
 ## Adding card pictures
 
-*Game > Card Style > Add Card Pictures...* opens
+*View > Card Style > Add Card Pictures...* opens
 `%APPDATA%\AisleRiot\Card Styles`. Make a folder there; the folder's name is
 the style's name. Put one picture per card in it, named by rank and suit:
 
@@ -94,10 +115,10 @@ every user.
 ## Languages
 
 The game starts in Windows' display language when there is a translation for
-it, and *Game > Language* changes it. The translations come from GNOME
+it, and *View > Language* changes it. The translations come from GNOME
 AisleRiot's translators: the game names, the game options and most of the
 menus, dialogs and status bar. Text this port added that AisleRiot doesn't
-have, such as the *How to Play* rules, saved games, card styles and the
+have, such as the game rules in *Help*, saved games, card styles and the
 colour names, is still in English.
 
 To update the translations from a newer AisleRiot, run
@@ -126,6 +147,7 @@ The exe also has some command-line tools for testing:
 | `--selftest OUT.txt [DEALS]` | Plays every game and option with a simple automatic player and checks the rules hold |
 | `--savetest DIR` | Saves and reopens a game of every kind through the saved-game file code |
 | `--menus LOCALE OUT.txt` | Writes out the menus as built in a language, to check translations |
+| `--uitest OUT.txt` | Checks the menus' rules and plays moves through the mouse code, with Click to Move and by dragging |
 | `--render GAME SEED OUT.png [W H [STEPS [STYLE [BACK [FELT]]]]]` | Saves a picture of a deal |
 | `--cards STYLE OUT.png [CARDW]` | Saves a sheet of every card in a style |
 
@@ -154,6 +176,7 @@ version. See [LICENSE](LICENSE).
 
 The game rules follow GNOME AisleRiot, which is also licensed under the GNU GPL.
 The card themes in [`cards`](cards) are GNOME AisleRiot's, each under the licence
-in its `README` file there.
+in its `README` file there, and the sounds in [`res/sounds`](res/sounds) are
+AisleRiot's too (GNU GPL).
 AisleRiot is the name of the GNOME project's game; this port uses it to say
 which games it plays.

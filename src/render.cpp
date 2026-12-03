@@ -990,6 +990,24 @@ void View::render(Graphics& g, const Game& game) {
     }
   }
 
+  // Click to Move: the selected cards, tinted with a highlight colour.
+  if (selSrc >= 0 && selSrc < (int)game.piles.size() && selIdx >= 0 &&
+      selIdx < (int)game.piles[selSrc].cards.size()) {
+    auto b = cardBoxes(game, selSrc);
+    Box u = b[selIdx];
+    for (size_t k = selIdx; k < b.size(); ++k) {
+      float x2 = std::max(u.x + u.w, b[k].x + b[k].w), y2 = std::max(u.y + u.h, b[k].y + b[k].h);
+      u.w = x2 - u.x;
+      u.h = y2 - u.y;
+    }
+    GraphicsPath p;
+    addRound(p, u.x, u.y, u.w, u.h, cw * 0.07f);
+    SolidBrush tint(Color(110, 52, 101, 164));
+    g.FillPath(&tint, &p);
+    Pen edge(Color(230, 52, 101, 164), std::max(2.0f, cw * 0.03f));
+    g.DrawPath(&edge, &p);
+  }
+
   if (hintStock && game.stock >= 0) outline(g, slot(game, game.stock));
   if (hintSrc >= 0 && hintSrc < (int)game.piles.size() && hintIdx >= 0 &&
       hintIdx < (int)game.piles[hintSrc].cards.size()) {

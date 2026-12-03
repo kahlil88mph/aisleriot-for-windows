@@ -77,7 +77,7 @@ Section "Install"
   ${EndIf}
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
-  ; GNOME AisleRiot's card themes, as picture styles in Game > Card Style.
+  ; GNOME AisleRiot's card themes, as picture styles in View > Card Style.
   ; Replaced as a whole, so themes dropped in a later version go away.
   RMDir /r "$INSTDIR\Card Styles"
   SetOutPath "$INSTDIR\Card Styles"

@@ -2,7 +2,7 @@
 """Turn GNOME AisleRiot's SVG card themes (cards/*.svg) into picture styles.
 
 Each theme becomes a folder of PNG card pictures that the game lists in
-Game > Card Style, in the same format as the player's own picture styles:
+View > Card Style, in the same format as the player's own picture styles:
 AC.png ... KS.png, joker_black.png, joker_red.png, back.png, plus
 "About this style.txt" with the theme's copyright and licence.
 

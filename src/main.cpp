@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <commctrl.h>
+#include <mmsystem.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -26,14 +27,25 @@ int GamesExplorer(bool install);  // gameux.cpp
 
 namespace {
 
+// The menus follow GNOME AisleRiot's (src/aisleriot-ui.xml): Game, View,
+// Control, a menu named after the current game with its options, and Help.
+// Items AisleRiot doesn't have (saved games, card backs, backgrounds,
+// language, Move Cards to Foundations) sit where they fit best.
 enum : int {
   ID_NEW = 100, ID_RESTART, ID_UNDO, ID_REDO, ID_HINT, ID_AUTOPLAY, ID_STATS, ID_EXIT, ID_HELP, ID_ABOUT,
-  ID_ADD_STYLES, ID_SAVE, ID_OPEN, ID_BACK0 = 200, ID_FELT0 = 220, ID_STYLE0 = 240, ID_GAME0 = 300,
+  ID_ADD_STYLES, ID_SAVE, ID_OPEN, ID_SELECT, ID_FULLSCREEN, ID_TOOLBAR, ID_STATUSBAR, ID_DEAL, ID_CLICKMOVE,
+  ID_SOUND, ID_HELP_GAME, ID_SHORTCUTS, ID_LEAVE_FULLSCREEN, ID_RECENT0 = 150,
+  ID_BACK0 = 200, ID_FELT0 = 220, ID_STYLE0 = 240, ID_GAME0 = 300,
   ID_OPTION0 = 400, ID_LANG0 = 420, ID_LANG_END = 520
 };
 const int MAX_OPTIONS = ID_LANG0 - ID_OPTION0;
+const int MAX_RECENT = 5;  // as in AisleRiot
 enum : UINT_PTR { TIMER_CLOCK = 1, TIMER_HINT = 2 };
 enum : int { BTN_PLAY = 1001, BTN_RESTART, BTN_KEEP, BTN_RESET };
+enum : int { IDD_SELECT_GAME = 100, IDC_GAME_LIST = 101 };  // app.rc
+// Sounds, as in AisleRiot: a move or deal, a drop that didn't go anywhere,
+// a win, and no more moves. WAVE resources in app.rc.
+enum Sound : int { SND_CLICK = 201, SND_SLIDE, SND_VICTORY, SND_SPLAT };
 
 const wchar_t* const APP_NAME = L"AisleRiot Solitaire";
 const wchar_t* const REG_ROOT = L"Software\\AisleRiot for Windows";
@@ -43,12 +55,15 @@ const wchar_t* const FELT_NAMES[FELT_COUNT] = {L"&Green", L"&Blue", L"B&urgundy"
 const wchar_t* const STYLE_LABELS[BUILTIN_STYLES] = {L"&Standard", L"&Classic", L"&Glass"};
 const int MAX_IMAGE_STYLES = ID_GAME0 - ID_STYLE0 - BUILTIN_STYLES;
 const wchar_t* const CONTROLS =
-    L"Drag cards to move them. Double-click a card to send it to a foundation; right-click to send every "
-    L"card that can go. Press H for a hint, Ctrl+Z to undo, F2 for a new game.";
+    L"Drag cards to move them, or turn on Control > Click to Move and click a card, then where it should go. "
+    L"Double-click a card to send it to a foundation; right-click to send every card that can go.";
 
 HINSTANCE hInst;
-HWND hwnd, hStatus;
-HMENU hMenu, hGamesMenu, hBackMenu, hFeltMenu, hStyleMenu, hOptionsMenu, hLangMenu;
+HWND hwnd, hStatus, hToolbar;
+HMENU hMenu, hBackMenu, hFeltMenu, hStyleMenu, hOptionsMenu, hLangMenu, hRecentMenu, hControlMenu, hHelpMenu;
+bool showToolbar = true, showStatusbar = true, clickToMove = false, soundOn = false, fullscreen = false;
+WINDOWPLACEMENT placeBeforeFullscreen = {};
+int boardY = 0;  // the board's top, below the toolbar
 const wchar_t* const SAVE_EXT = L"aisleriot";  // saved game files: *.aisleriot
 std::vector<std::wstring> imageStyles;  // folders listed in the Card Style menu
 std::wstring styleSetting = L"Standard";  // a built-in style name or a folder path
@@ -68,6 +83,14 @@ size_t hintCursor = 0;
 
 int findGame(const std::wstring& s);
 void checkLanguageMenu();
+void syncToolbar();
+std::wstring menuLabel(std::wstring s);
+void rebuildRecentMenu();
+void rebuildControlMenu();
+
+void playSound(Sound s) {
+  if (soundOn && hInst) PlaySoundW(MAKEINTRESOURCEW(s), hInst, SND_RESOURCE | SND_ASYNC | SND_NODEFAULT);
+}
 
 // ------------------------------------------------------------ registry
 
@@ -233,18 +256,50 @@ void updateStatus() {
   SendMessageW(hStatus, SB_SETTEXTW, 3, (LPARAM)d.c_str());
 }
 
+bool canUndo() { return !undoStack.empty() && !over; }
+bool canRedo() { return !redoStack.empty() && !over; }
+bool canDealNow() { return game && game->stock >= 0 && !over && game->canDeal(); }
+
+// Enables and checks the menu items to match the game, as AisleRiot does:
+// Restart only once there is a move to undo, Hint only while the game is on,
+// and the game's options only before the first move.
 void updateMenu() {
-  int n = (int)gameList().size();
-  CheckMenuRadioItem(hGamesMenu, ID_GAME0, ID_GAME0 + n - 1, ID_GAME0 + gameIdx, MF_BYCOMMAND);
+  if (!hMenu) return;
+  auto enable = [](int id, bool on) { EnableMenuItem(hMenu, id, MF_BYCOMMAND | (on ? MF_ENABLED : MF_GRAYED)); };
+  auto check = [](int id, bool on) { CheckMenuItem(hMenu, id, MF_BYCOMMAND | (on ? MF_CHECKED : MF_UNCHECKED)); };
   CheckMenuRadioItem(hBackMenu, ID_BACK0, ID_BACK0 + BACK_COUNT - 1, ID_BACK0 + view.back, MF_BYCOMMAND);
   CheckMenuRadioItem(hFeltMenu, ID_FELT0, ID_FELT0 + FELT_COUNT - 1, ID_FELT0 + view.felt, MF_BYCOMMAND);
   checkLanguageMenu();
-  EnableMenuItem(hMenu, ID_UNDO, MF_BYCOMMAND | (!undoStack.empty() && !over ? MF_ENABLED : MF_GRAYED));
-  EnableMenuItem(hMenu, ID_REDO, MF_BYCOMMAND | (!redoStack.empty() && !over ? MF_ENABLED : MF_GRAYED));
-  EnableMenuItem(hMenu, ID_SAVE, MF_BYCOMMAND | (!over ? MF_ENABLED : MF_GRAYED));
+  enable(ID_UNDO, canUndo());
+  enable(ID_REDO, canRedo());
+  enable(ID_RESTART, canUndo());
+  enable(ID_DEAL, canDealNow());
+  enable(ID_HINT, game && !over);
+  enable(ID_AUTOPLAY, game && !over);
+  enable(ID_SAVE, game && !over);
+  check(ID_FULLSCREEN, fullscreen);
+  check(ID_TOOLBAR, showToolbar);
+  check(ID_STATUSBAR, showStatusbar);
+  check(ID_CLICKMOVE, clickToMove);
+  check(ID_SOUND, soundOn);
+  if (game)
+    for (int k = 0; k < (int)game->optionNames().size() && k < MAX_OPTIONS; ++k) enable(ID_OPTION0 + k, !started);
+  syncToolbar();
 }
 
-// The Options menu lists the current game's variations, if it has any.
+// Changes the text of the item at `pos` in `m`.
+void setItemText(HMENU m, int pos, const std::wstring& text) {
+  MENUITEMINFOW mi = {};
+  mi.cbSize = sizeof mi;
+  mi.fMask = MIIM_STRING;
+  mi.dwTypeData = (LPWSTR)text.c_str();
+  SetMenuItemInfoW(m, pos, TRUE, &mi);
+}
+
+const int OPTIONS_MENU_POS = 3, HELP_GAME_POS = 1;  // the game's menu on the bar; its item in Help
+
+// The menu named after the current game lists its options, as AisleRiot's
+// does; it is grayed out when the game has none.
 void rebuildOptionsMenu() {
   if (!hOptionsMenu || !game) return;
   while (GetMenuItemCount(hOptionsMenu) > 0) DeleteMenu(hOptionsMenu, 0, MF_BYPOSITION);
@@ -252,10 +307,17 @@ void rebuildOptionsMenu() {
   int n = std::min((int)names.size(), MAX_OPTIONS);
   for (int k = 0; k < n; ++k) AppendMenuW(hOptionsMenu, MF_STRING, ID_OPTION0 + k, tr(names[k]));
   if (n > 0) CheckMenuRadioItem(hOptionsMenu, ID_OPTION0, ID_OPTION0 + n - 1, ID_OPTION0 + game->option, MF_BYCOMMAND);
-  // Gray the Options item out when the game has nothing to choose.
-  HMENU g = GetSubMenu(hMenu, 0);
-  for (int k = 0; k < GetMenuItemCount(g); ++k)
-    if (GetSubMenu(g, k) == hOptionsMenu) EnableMenuItem(g, k, MF_BYPOSITION | (n > 0 ? MF_ENABLED : MF_GRAYED));
+  std::wstring name = menuLabel(tr(game->name()));
+  setItemText(hMenu, OPTIONS_MENU_POS, name);
+  EnableMenuItem(hMenu, OPTIONS_MENU_POS, MF_BYPOSITION | (n > 0 ? MF_ENABLED : MF_GRAYED));
+  setItemText(hHelpMenu, HELP_GAME_POS, name + L"\tShift+F1");
+  if (hwnd) DrawMenuBar(hwnd);
+}
+
+void clearSelection() {
+  if (view.selSrc < 0) return;
+  view.selSrc = view.selIdx = -1;
+  invalidate();
 }
 
 void clearHint() {
@@ -289,11 +351,27 @@ void startGame(int idx, uint32_t seed, int opt = -1) {
   hintCursor = 0;
   clearHint();
   view.drag.active = false;
+  view.selSrc = view.selIdx = -1;
   mouseDown = dragPending = false;
   view.layout(*game, boardW, boardH);
   regSetStr(L"GameName", gameList()[idx].name);
+  // Recently Played: this game first, then the others, at most five.
+  std::wstring recent = gameList()[idx].name, old = regGetStr(L"RecentGames");
+  int kept = 1;
+  for (size_t at = 0; at <= old.size() && kept < MAX_RECENT;) {
+    size_t end = std::min(old.find(L'|', at), old.size());
+    std::wstring name = old.substr(at, end - at);
+    if (!name.empty() && _wcsicmp(name.c_str(), gameList()[idx].name) != 0 && findGame(name) >= 0) {
+      recent += L"|" + name;
+      ++kept;
+    }
+    at = end + 1;
+  }
+  if (hwnd) regSetStr(L"RecentGames", recent);
   SetWindowTextW(hwnd, (std::wstring(APP_NAME) + L" – " + tr(game->name())).c_str());
   rebuildOptionsMenu();
+  rebuildRecentMenu();
+  rebuildControlMenu();
   updateMenu();
   updateStatus();
   invalidate();
@@ -321,6 +399,7 @@ void checkEnd() {
   if (game->won()) {
     over = true;
     recordResult(true);
+    playSound(SND_VICTORY);
     updateMenu();
     updateStatus();
     invalidate();
@@ -335,6 +414,7 @@ void checkEnd() {
     return;
   }
   if (!game->hasMoves()) {
+    playSound(SND_SPLAT);
     int r = taskDialog(APP_NAME, tr(L"There are no more moves."),
                        tr(L"You can start a new game, try this deal again, or undo some moves."),
                        {{BTN_PLAY, tr(L"New game")}, {BTN_RESTART, tr(L"Restart this game")}, {BTN_KEEP, tr(L"Undo moves")}});
@@ -357,6 +437,8 @@ void act(F f) {
   started = true;
   hintCursor = 0;
   clearHint();
+  view.selSrc = view.selIdx = -1;
+  playSound(SND_CLICK);
   updateMenu();
   updateStatus();
   invalidate();
@@ -371,6 +453,7 @@ void undo() {
   undoStack.pop_back();
   ++movesMade;
   clearHint();
+  view.selSrc = view.selIdx = -1;
   updateMenu();
   updateStatus();
   invalidate();
@@ -383,6 +466,7 @@ void redo() {
   redoStack.pop_back();
   ++movesMade;
   clearHint();
+  view.selSrc = view.selIdx = -1;
   updateMenu();
   updateStatus();
   invalidate();
@@ -402,6 +486,14 @@ void autoplay() {
       }
     }
     return any;
+  });
+}
+
+void dealCards() {
+  if (!canDealNow()) return;
+  act([] {
+    game->deal();
+    return true;
   });
 }
 
@@ -622,6 +714,40 @@ void openSavedGame(std::wstring path = L"") {
 
 // ------------------------------------------------------------ mouse
 
+bool pressHandled = false;  // Click to Move: the press moved or deselected cards
+
+// Click to Move, as AisleRiot does it: a click on cards that can be picked up
+// selects them; a click on another pile (or on the card just under the
+// selection, which some games need) moves them there, or beeps if they can't
+// go. Clicking the selected card again deselects it.
+void clickToMovePress(int p, int i) {
+  pressHandled = false;
+  if (view.selSrc >= 0 && p >= 0 && (p != view.selSrc || i + 1 == view.selIdx)) {
+    Move m{view.selSrc, view.selIdx, p};
+    if (game->canDrop(m.src, m.idx, m.dst)) {
+      pressHandled = true;
+      act([&] {
+        game->applyMove(m);
+        return true;
+      });
+      return;
+    }
+    if (p != view.selSrc) MessageBeep(MB_OK);
+  }
+  if (p >= 0 && p == view.selSrc && i == view.selIdx) {
+    pressHandled = true;
+    clearSelection();
+    return;
+  }
+  if (p >= 0 && i >= 0 && game->canPick(p, i)) {
+    view.selSrc = p;
+    view.selIdx = i;
+  } else {
+    view.selSrc = view.selIdx = -1;
+  }
+  invalidate();
+}
+
 void onLDown(int x, int y) {
   clearHint();
   if (over) return;
@@ -634,6 +760,10 @@ void onLDown(int x, int y) {
   downX = x;
   downY = y;
   SetCapture(hwnd);
+  if (clickToMove) {
+    clickToMovePress(p, i);
+    return;
+  }
   if (p >= 0 && i >= 0 && game->canPick(p, i)) {
     auto b = view.cardBoxes(*game, p);
     dragPending = true;
@@ -673,11 +803,13 @@ void onLUp(int x, int y) {
         game->applyMove(m);
         return true;
       });
+    else
+      playSound(SND_SLIDE);
     invalidate();
     return;
   }
   dragPending = false;
-  if (downP < 0) return;
+  if (downP < 0 || (clickToMove && pressHandled) || over) return;
   int p = -1, i = -1;
   if (!view.hit(*game, (float)x, (float)y, p, i) || p != downP) return;
   if (p == game->stock) {
@@ -790,7 +922,7 @@ const wchar_t* const STYLES_README =
     L"Card pictures for AisleRiot Solitaire\r\n"
     L"=====================================\r\n\r\n"
     L"To add a card style, make a folder here. The folder's name is the style's name in\r\n"
-    L"Game > Card Style. Put one picture per card in it, named by rank and suit:\r\n\r\n"
+    L"View > Card Style. Put one picture per card in it, named by rank and suit:\r\n\r\n"
     L"  AC 2C 3C 4C 5C 6C 7C 8C 9C 10C JC QC KC   (clubs)\r\n"
     L"  AD 2D ... KD   (diamonds)\r\n"
     L"  AH 2H ... KH   (hearts)\r\n"
@@ -849,72 +981,373 @@ void checkLanguageMenu() {
   CheckMenuRadioItem(hLangMenu, ID_LANG0, ID_LANG_END - 1, sel, MF_BYCOMMAND);
 }
 
+// Recently Played: the last five games, newest first.
+void rebuildRecentMenu() {
+  if (!hRecentMenu) return;
+  while (GetMenuItemCount(hRecentMenu) > 0) DeleteMenu(hRecentMenu, 0, MF_BYPOSITION);
+  std::wstring list = regGetStr(L"RecentGames");
+  int n = 0;
+  for (size_t at = 0; at <= list.size() && n < MAX_RECENT;) {
+    size_t end = std::min(list.find(L'|', at), list.size());
+    int gi = findGame(list.substr(at, end - at));
+    if (gi >= 0) AppendMenuW(hRecentMenu, MF_STRING, ID_RECENT0 + n++, menuLabel(tr(gameList()[gi].name)).c_str());
+    at = end + 1;
+  }
+  if (n == 0 && game) AppendMenuW(hRecentMenu, MF_STRING, ID_RECENT0, menuLabel(tr(game->name())).c_str());
+}
+
+// The game in Recently Played at `pos`, or -1.
+int recentGame(int pos) {
+  std::wstring list = regGetStr(L"RecentGames");
+  int n = 0;
+  for (size_t at = 0; at <= list.size();) {
+    size_t end = std::min(list.find(L'|', at), list.size());
+    int gi = findGame(list.substr(at, end - at));
+    if (gi >= 0 && n++ == pos) return gi;
+    at = end + 1;
+  }
+  return pos == 0 && game ? gameIdx : -1;
+}
+
+// Control: Deal is there only for games that deal from a stock, as in AisleRiot.
+void rebuildControlMenu() {
+  if (!hControlMenu) return;
+  while (GetMenuItemCount(hControlMenu) > 0) DeleteMenu(hControlMenu, 0, MF_BYPOSITION);
+  HMENU c = hControlMenu;
+  AppendMenuW(c, MF_STRING, ID_UNDO, tr(L"&Undo Move\tCtrl+Z"));
+  AppendMenuW(c, MF_STRING, ID_REDO, tr(L"&Redo Move\tCtrl+Shift+Z"));
+  if (game && game->stock >= 0) AppendMenuW(c, MF_STRING, ID_DEAL, tr(L"&Deal\tCtrl+D"));
+  AppendMenuW(c, MF_STRING, ID_HINT, tr(L"&Hint\tCtrl+H"));
+  AppendMenuW(c, MF_STRING, ID_AUTOPLAY, tr(L"&Move Cards to Foundations\tF3"));
+  AppendMenuW(c, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(c, MF_STRING, ID_CLICKMOVE, tr(L"&Click to Move"));
+  AppendMenuW(c, MF_STRING, ID_SOUND, tr(L"&Sound"));
+}
+
 void buildMenu() {
   hMenu = CreateMenu();
+
   HMENU g = CreatePopupMenu();
-  AppendMenuW(g, MF_STRING, ID_NEW, tr(L"&New Game\tF2"));
-  AppendMenuW(g, MF_STRING, ID_RESTART, tr(L"&Restart This Game"));
+  AppendMenuW(g, MF_STRING, ID_NEW, tr(L"&New\tCtrl+N"));
+  AppendMenuW(g, MF_STRING, ID_RESTART, tr(L"&Restart"));
+  AppendMenuW(g, MF_STRING, ID_STATS, tr(L"S&tatistics"));
+  AppendMenuW(g, MF_STRING, ID_SELECT, tr(L"&Select Game...\tCtrl+O"));
+  hRecentMenu = CreatePopupMenu();
+  rebuildRecentMenu();
+  AppendMenuW(g, MF_POPUP, (UINT_PTR)hRecentMenu, tr(L"&Recently Played"));
   AppendMenuW(g, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(g, MF_STRING, ID_OPEN, tr(L"&Open Saved Game...\tCtrl+O"));
-  AppendMenuW(g, MF_STRING, ID_SAVE, tr(L"&Save Game As...\tCtrl+S"));
+  AppendMenuW(g, MF_STRING, ID_OPEN, tr(L"&Open Saved Game...\tCtrl+Shift+O"));
+  AppendMenuW(g, MF_STRING, ID_SAVE, tr(L"Save Game &As...\tCtrl+S"));
   AppendMenuW(g, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(g, MF_STRING, ID_UNDO, tr(L"&Undo\tCtrl+Z"));
-  AppendMenuW(g, MF_STRING, ID_REDO, tr(L"Re&do\tCtrl+Y"));
-  AppendMenuW(g, MF_STRING, ID_HINT, tr(L"&Hint\tH"));
-  AppendMenuW(g, MF_STRING, ID_AUTOPLAY, tr(L"&Move Cards to Foundations\tF3"));
-  AppendMenuW(g, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(g, MF_STRING, ID_STATS, tr(L"&Statistics\tF4"));
+  AppendMenuW(g, MF_STRING, ID_EXIT, tr(L"&Close\tCtrl+W"));
+  AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)g, tr(L"&Game"));
+
+  HMENU v = CreatePopupMenu();
+  AppendMenuW(v, MF_STRING, ID_FULLSCREEN, tr(L"&Fullscreen\tF11"));
+  AppendMenuW(v, MF_STRING, ID_TOOLBAR, tr(L"&Toolbar"));
+  AppendMenuW(v, MF_STRING, ID_STATUSBAR, tr(L"&Statusbar"));
+  AppendMenuW(v, MF_SEPARATOR, 0, nullptr);
   hStyleMenu = CreatePopupMenu();
   rebuildStyleMenu();
+  AppendMenuW(v, MF_POPUP, (UINT_PTR)hStyleMenu, tr(L"&Card Style"));
   hBackMenu = CreatePopupMenu();
   for (int k = 0; k < BACK_COUNT; ++k) AppendMenuW(hBackMenu, MF_STRING, ID_BACK0 + k, tr(BACK_NAMES[k]));
+  AppendMenuW(v, MF_POPUP, (UINT_PTR)hBackMenu, tr(L"Card &Back"));
   hFeltMenu = CreatePopupMenu();
   for (int k = 0; k < FELT_COUNT; ++k) AppendMenuW(hFeltMenu, MF_STRING, ID_FELT0 + k, tr(FELT_NAMES[k]));
-  hOptionsMenu = CreatePopupMenu();
-  AppendMenuW(g, MF_POPUP, (UINT_PTR)hOptionsMenu, tr(L"O&ptions"));
-  AppendMenuW(g, MF_POPUP, (UINT_PTR)hStyleMenu, tr(L"Card S&tyle"));
-  AppendMenuW(g, MF_POPUP, (UINT_PTR)hBackMenu, tr(L"Card &Back"));
-  AppendMenuW(g, MF_POPUP, (UINT_PTR)hFeltMenu, tr(L"Back&ground"));
+  AppendMenuW(v, MF_POPUP, (UINT_PTR)hFeltMenu, tr(L"Back&ground"));
+  AppendMenuW(v, MF_SEPARATOR, 0, nullptr);
   hLangMenu = CreatePopupMenu();
   AppendMenuW(hLangMenu, MF_STRING, ID_LANG0, tr(L"&Windows Default"));
   AppendMenuW(hLangMenu, MF_STRING, ID_LANG0 + 1, L"English");
   AppendMenuW(hLangMenu, MF_SEPARATOR, 0, nullptr);
   for (int k = 0; k < TR_LANGUAGE_COUNT && ID_LANG0 + 2 + k < ID_LANG_END; ++k)
     AppendMenuW(hLangMenu, MF_STRING, ID_LANG0 + 2 + k, languageName(TR_LANGUAGES[k].locale).c_str());
-  AppendMenuW(g, MF_POPUP, (UINT_PTR)hLangMenu, L"&Language");
-  AppendMenuW(g, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(g, MF_STRING, ID_EXIT, tr(L"E&xit"));
-  AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)g, tr(L"&Game"));
+  AppendMenuW(v, MF_POPUP, (UINT_PTR)hLangMenu, L"&Language");
+  AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)v, tr(L"&View"));
 
-  hGamesMenu = CreatePopupMenu();
-  const auto& list = gameList();
-  std::vector<int> order(list.size());
-  for (int k = 0; k < (int)list.size(); ++k) order[k] = k;
-  std::sort(order.begin(), order.end(), [&](int a, int b) {
-    return CompareStringEx(LOCALE_NAME_USER_DEFAULT, NORM_IGNORECASE, tr(list[a].name), -1, tr(list[b].name), -1,
-                           nullptr, nullptr, 0) == CSTR_LESS_THAN;
-  });
-  for (int k : order) AppendMenuW(hGamesMenu, MF_STRING, ID_GAME0 + k, menuLabel(tr(list[k].name)).c_str());
-  AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hGamesMenu, tr(L"&Variations"));
+  hControlMenu = CreatePopupMenu();
+  rebuildControlMenu();
+  AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hControlMenu, tr(L"&Control"));
 
-  HMENU h = CreatePopupMenu();
-  AppendMenuW(h, MF_STRING, ID_HELP, tr(L"&How to Play\tF1"));
-  AppendMenuW(h, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(h, MF_STRING, ID_ABOUT, tr(L"&About AisleRiot Solitaire"));
-  AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)h, tr(L"&Help"));
+  // Named after the current game by rebuildOptionsMenu().
+  hOptionsMenu = CreatePopupMenu();
+  AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hOptionsMenu, L"Options");
+
+  hHelpMenu = CreatePopupMenu();
+  AppendMenuW(hHelpMenu, MF_STRING, ID_HELP, tr(L"&Contents\tF1"));
+  AppendMenuW(hHelpMenu, MF_STRING, ID_HELP_GAME, L"\tShift+F1");
+  AppendMenuW(hHelpMenu, MF_STRING, ID_SHORTCUTS, tr(L"&Keyboard Shortcuts"));
+  AppendMenuW(hHelpMenu, MF_STRING, ID_ABOUT, tr(L"&About"));
+  AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hHelpMenu, tr(L"&Help"));
 }
 
+// ------------------------------------------------------------ toolbar
+
+// AisleRiot's toolbar: New, Restart, Select Game | Undo, Redo, Deal, Hint,
+// and Leave Fullscreen in fullscreen. Icons only, with tooltips; the icons
+// are drawn here rather than taken from an icon theme.
+enum ToolIcon { TI_NEW, TI_RESTART, TI_SELECT, TI_UNDO, TI_REDO, TI_DEAL, TI_HINT, TI_LEAVE, TI_COUNT };
+
+void drawToolIcon(Gdiplus::Graphics& g, int icon, float s) {
+  using namespace Gdiplus;
+  g.SetSmoothingMode(SmoothingModeAntiAlias);
+  Color ink(255, 60, 64, 72), paper(255, 255, 255, 255), accent(255, 52, 101, 164);
+  float w = std::max(1.5f, s / 12);
+  Pen pen(ink, w), blue(accent, w * 1.2f);
+  pen.SetLineJoin(LineJoinRound);
+  blue.SetStartCap(LineCapRound);
+  blue.SetEndCap(LineCapRound);
+  SolidBrush fill(paper), inkB(ink), accentB(accent);
+  auto card = [&](float x, float y, float cw, float chh) {
+    GraphicsPath p;
+    float r = cw * 0.18f;
+    p.AddArc(x, y, r, r, 180, 90);
+    p.AddArc(x + cw - r, y, r, r, 270, 90);
+    p.AddArc(x + cw - r, y + chh - r, r, r, 0, 90);
+    p.AddArc(x, y + chh - r, r, r, 90, 90);
+    p.CloseFigure();
+    g.FillPath(&fill, &p);
+    g.DrawPath(&pen, &p);
+  };
+  auto arrow = [&](bool right) {  // a curved arrow, for undo and redo
+    GraphicsState st = g.Save();
+    if (right) {
+      g.TranslateTransform(s, 0);
+      g.ScaleTransform(-1, 1);
+    }
+    g.DrawArc(&blue, s * 0.28f, s * 0.3f, s * 0.56f, s * 0.48f, 180, 200);
+    PointF tri[] = {{s * 0.1f, s * 0.48f}, {s * 0.46f, s * 0.48f}, {s * 0.28f, s * 0.74f}};
+    g.FillPolygon(&accentB, tri, 3);
+    g.Restore(st);
+  };
+  switch (icon) {
+    case TI_NEW: {
+      GraphicsPath p;
+      PointF pts[] = {{s * 0.22f, s * 0.1f}, {s * 0.6f, s * 0.1f}, {s * 0.8f, s * 0.3f},
+                      {s * 0.8f, s * 0.9f}, {s * 0.22f, s * 0.9f}};
+      p.AddPolygon(pts, 5);
+      g.FillPath(&fill, &p);
+      g.DrawPath(&pen, &p);
+      PointF fold[] = {{s * 0.6f, s * 0.1f}, {s * 0.6f, s * 0.3f}, {s * 0.8f, s * 0.3f}};
+      g.DrawLines(&pen, fold, 3);
+      g.FillEllipse(&accentB, s * 0.36f, s * 0.46f, s * 0.3f, s * 0.3f);
+      break;
+    }
+    case TI_RESTART: {
+      g.DrawArc(&blue, s * 0.18f, s * 0.18f, s * 0.64f, s * 0.64f, -60, 300);
+      PointF tri[] = {{s * 0.62f, s * 0.06f}, {s * 0.86f, s * 0.3f}, {s * 0.54f, s * 0.38f}};
+      g.FillPolygon(&accentB, tri, 3);
+      break;
+    }
+    case TI_SELECT:
+      card(s * 0.1f, s * 0.12f, s * 0.36f, s * 0.36f);
+      card(s * 0.54f, s * 0.12f, s * 0.36f, s * 0.36f);
+      card(s * 0.1f, s * 0.54f, s * 0.36f, s * 0.36f);
+      card(s * 0.54f, s * 0.54f, s * 0.36f, s * 0.36f);
+      g.FillEllipse(&accentB, s * 0.22f, s * 0.24f, s * 0.12f, s * 0.12f);
+      break;
+    case TI_UNDO: arrow(false); break;
+    case TI_REDO: arrow(true); break;
+    case TI_DEAL: {
+      GraphicsState st = g.Save();
+      g.TranslateTransform(s * 0.5f, s * 0.55f);
+      g.RotateTransform(-14);
+      card(-s * 0.36f, -s * 0.36f, s * 0.46f, s * 0.64f);
+      g.RotateTransform(28);
+      card(-s * 0.1f, -s * 0.36f, s * 0.46f, s * 0.64f);
+      g.Restore(st);
+      g.FillEllipse(&accentB, s * 0.5f, s * 0.42f, s * 0.14f, s * 0.14f);
+      break;
+    }
+    case TI_HINT: {
+      g.FillEllipse(&accentB, s * 0.1f, s * 0.1f, s * 0.8f, s * 0.8f);
+      g.FillEllipse(&fill, s * 0.44f, s * 0.24f, s * 0.12f, s * 0.12f);
+      g.FillRectangle(&fill, s * 0.44f, s * 0.42f, s * 0.12f, s * 0.32f);
+      break;
+    }
+    case TI_LEAVE: {
+      Pen p2(ink, w * 1.3f);
+      float a = s * 0.16f, b = s * 0.4f, c = s * 0.6f, d = s * 0.84f;
+      PointF tl[] = {{b, a}, {b, b}, {a, b}}, tright[] = {{c, a}, {c, b}, {d, b}};
+      PointF bl[] = {{a, c}, {b, c}, {b, d}}, br[] = {{d, c}, {c, c}, {c, d}};
+      g.DrawLines(&p2, tl, 3);
+      g.DrawLines(&p2, tright, 3);
+      g.DrawLines(&p2, bl, 3);
+      g.DrawLines(&p2, br, 3);
+      break;
+    }
+  }
+}
+
+HIMAGELIST toolImages(int size) {
+  HIMAGELIST il = ImageList_Create(size, size, ILC_COLOR32, TI_COUNT, 0);
+  for (int k = 0; k < TI_COUNT; ++k) {
+    BITMAPINFO bi = {};
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+    bi.bmiHeader.biWidth = size;
+    bi.bmiHeader.biHeight = -size;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    void* bits = nullptr;
+    HBITMAP dib = CreateDIBSection(nullptr, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!dib) continue;
+    memset(bits, 0, (size_t)size * size * 4);
+    {
+      Gdiplus::Bitmap b(size, size, size * 4, PixelFormat32bppPARGB, (BYTE*)bits);
+      Gdiplus::Graphics g(&b);
+      drawToolIcon(g, k, (float)size);
+    }
+    ImageList_Add(il, dib, nullptr);
+    DeleteObject(dib);
+  }
+  return il;
+}
+
+struct ToolButton {
+  int icon, id;
+  const wchar_t* tip;
+};
+const ToolButton TOOL_BUTTONS[] = {
+    {TI_NEW, ID_NEW, L"Start a new game"},       {TI_RESTART, ID_RESTART, L"Restart the game"},
+    {TI_SELECT, ID_SELECT, L"Play a different game"}, {-1, 0, nullptr},
+    {TI_UNDO, ID_UNDO, L"Undo the last move"},   {TI_REDO, ID_REDO, L"Redo the undone move"},
+    {TI_DEAL, ID_DEAL, L"Deal next card or cards"}, {TI_HINT, ID_HINT, L"Get a hint for your next move"},
+    {-1, 0, nullptr},                            {TI_LEAVE, ID_LEAVE_FULLSCREEN, L"Leave Fullscreen"},
+};
+HIMAGELIST hToolImages = nullptr;
+
+void createToolbar() {
+  hToolbar = CreateWindowExW(0, TOOLBARCLASSNAMEW, nullptr,
+                             WS_CHILD | TBSTYLE_FLAT | TBSTYLE_TOOLTIPS | TBSTYLE_LIST | CCS_TOP | CCS_NODIVIDER, 0, 0,
+                             0, 0, hwnd, (HMENU)2, hInst, nullptr);
+  SendMessageW(hToolbar, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
+  SendMessageW(hToolbar, TB_SETEXTENDEDSTYLE, 0, TBSTYLE_EX_MIXEDBUTTONS);
+  HDC dc = GetDC(nullptr);
+  int dpi = GetDeviceCaps(dc, LOGPIXELSY);
+  ReleaseDC(nullptr, dc);
+  hToolImages = toolImages(MulDiv(24, dpi, 96));
+  SendMessageW(hToolbar, TB_SETIMAGELIST, 0, (LPARAM)hToolImages);
+  std::vector<TBBUTTON> bs;
+  for (const auto& b : TOOL_BUTTONS) {
+    TBBUTTON t = {};
+    if (b.icon < 0) {
+      t.fsStyle = BTNS_SEP;
+    } else {
+      t.iBitmap = b.icon;
+      t.idCommand = b.id;
+      t.fsState = TBSTATE_ENABLED;
+      t.fsStyle = BTNS_BUTTON | BTNS_AUTOSIZE;
+      t.iString = (INT_PTR)tr(b.tip);  // shown as the tooltip (TBSTYLE_EX_MIXEDBUTTONS)
+    }
+    bs.push_back(t);
+  }
+  SendMessageW(hToolbar, TB_ADDBUTTONSW, bs.size(), (LPARAM)bs.data());
+  SendMessageW(hToolbar, TB_AUTOSIZE, 0, 0);
+}
+
+// Re-labels the tooltips after a language change.
+void relabelToolbar() {
+  if (!hToolbar) return;
+  for (const auto& b : TOOL_BUTTONS) {
+    if (b.icon < 0) continue;
+    TBBUTTONINFOW bi = {};
+    bi.cbSize = sizeof bi;
+    bi.dwMask = TBIF_TEXT;
+    bi.pszText = (LPWSTR)tr(b.tip);
+    SendMessageW(hToolbar, TB_SETBUTTONINFOW, b.id, (LPARAM)&bi);
+  }
+}
+
+void syncToolbar() {
+  if (!hToolbar) return;
+  auto enable = [](int id, bool on) { SendMessageW(hToolbar, TB_ENABLEBUTTON, id, MAKELONG(on ? 1 : 0, 0)); };
+  enable(ID_UNDO, canUndo());
+  enable(ID_REDO, canRedo());
+  enable(ID_RESTART, canUndo());
+  enable(ID_DEAL, canDealNow());
+  enable(ID_HINT, game && !over);
+  SendMessageW(hToolbar, TB_HIDEBUTTON, ID_DEAL, MAKELONG(!(game && game->stock >= 0), 0));
+  SendMessageW(hToolbar, TB_HIDEBUTTON, ID_LEAVE_FULLSCREEN, MAKELONG(!fullscreen, 0));
+  // The separator before Leave Fullscreen goes with it.
+  int last = (int)SendMessageW(hToolbar, TB_BUTTONCOUNT, 0, 0) - 2;
+  TBBUTTON t = {};
+  if (last >= 0 && SendMessageW(hToolbar, TB_GETBUTTON, last, (LPARAM)&t) && (t.fsStyle & BTNS_SEP)) {
+    TBBUTTONINFOW bi = {};
+    bi.cbSize = sizeof bi;
+    bi.dwMask = TBIF_STATE | TBIF_BYINDEX;
+    bi.fsState = fullscreen ? 0 : TBSTATE_HIDDEN;
+    SendMessageW(hToolbar, TB_SETBUTTONINFOW, last, (LPARAM)&bi);
+  }
+}
+
+// ------------------------------------------------------------ window layout
+
 void layoutStatus(int cw, int chgt) {
-  SendMessageW(hStatus, WM_SIZE, 0, 0);
-  RECT sr;
-  GetWindowRect(hStatus, &sr);
-  int sh = sr.bottom - sr.top;
-  int parts[4] = {std::max(120, cw - 470), std::max(220, cw - 350), std::max(320, cw - 250), -1};
-  SendMessageW(hStatus, SB_SETPARTS, 4, (LPARAM)parts);
+  int sh = 0, th = 0;
+  if (hStatus) {
+    SendMessageW(hStatus, WM_SIZE, 0, 0);
+    ShowWindow(hStatus, showStatusbar && !fullscreen ? SW_SHOW : SW_HIDE);
+    if (showStatusbar && !fullscreen) {
+      RECT sr;
+      GetWindowRect(hStatus, &sr);
+      sh = sr.bottom - sr.top;
+    }
+    int parts[4] = {std::max(120, cw - 470), std::max(220, cw - 350), std::max(320, cw - 250), -1};
+    SendMessageW(hStatus, SB_SETPARTS, 4, (LPARAM)parts);
+  }
+  // In fullscreen the toolbar shows if it is on; AisleRiot does the same.
+  if (hToolbar) {
+    bool on = showToolbar;
+    ShowWindow(hToolbar, on ? SW_SHOW : SW_HIDE);
+    if (on) {
+      SendMessageW(hToolbar, TB_AUTOSIZE, 0, 0);
+      RECT tbr;
+      GetWindowRect(hToolbar, &tbr);
+      MapWindowPoints(nullptr, hwnd, (POINT*)&tbr, 2);  // where it sits, not just its height
+      th = std::max(0L, tbr.bottom);
+    }
+  }
+  boardY = th;
   boardW = cw;
-  boardH = std::max(1, chgt - sh);
+  boardH = std::max(1, chgt - sh - th);
   if (game) view.layout(*game, boardW, boardH);
   updateStatus();
+}
+
+void relayout() {
+  if (!hwnd) return;
+  RECT rc;
+  GetClientRect(hwnd, &rc);
+  layoutStatus(rc.right, rc.bottom);
+  InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+// Fullscreen: no frame and no menu bar, covering the monitor (F11 or
+// Escape leaves it, as does the toolbar's Leave Fullscreen button).
+void setFullscreen(bool on) {
+  if (on == fullscreen || !hwnd) return;
+  fullscreen = on;
+  LONG style = GetWindowLongW(hwnd, GWL_STYLE);
+  if (on) {
+    placeBeforeFullscreen.length = sizeof placeBeforeFullscreen;
+    GetWindowPlacement(hwnd, &placeBeforeFullscreen);
+    MONITORINFO mi = {};
+    mi.cbSize = sizeof mi;
+    GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mi);
+    SetMenu(hwnd, nullptr);
+    SetWindowLongW(hwnd, GWL_STYLE, style & ~WS_OVERLAPPEDWINDOW);
+    SetWindowPos(hwnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
+                 mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+  } else {
+    SetWindowLongW(hwnd, GWL_STYLE, style | WS_OVERLAPPEDWINDOW);
+    SetMenu(hwnd, hMenu);
+    SetWindowPlacement(hwnd, &placeBeforeFullscreen);
+    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+  }
+  updateMenu();
+  relayout();
 }
 
 void paint() {
@@ -937,9 +1370,105 @@ void paint() {
       Gdiplus::Graphics g(memDC);
       view.render(g, *game);
     }
-    BitBlt(dc, 0, 0, boardW, boardH, memDC, 0, 0, SRCCOPY);
+    BitBlt(dc, 0, boardY, boardW, boardH, memDC, 0, 0, SRCCOPY);
   }
   EndPaint(hwnd, &ps);
+}
+
+// ------------------------------------------------------------ dialogs
+
+// Select Game, as in AisleRiot: every game in a list, sorted by name in the
+// current language. Returns the chosen game, or -1.
+INT_PTR CALLBACK selectGameProc(HWND d, UINT msg, WPARAM wp, LPARAM) {
+  switch (msg) {
+    case WM_INITDIALOG: {
+      SetWindowTextW(d, tr(L"Select Game"));
+      SetDlgItemTextW(d, IDOK, tr(L"&Select"));
+      SetDlgItemTextW(d, IDCANCEL, tr(L"Cancel"));
+      HWND list = GetDlgItem(d, IDC_GAME_LIST);
+      const auto& games = gameList();
+      std::vector<int> order(games.size());
+      for (int k = 0; k < (int)games.size(); ++k) order[k] = k;
+      std::sort(order.begin(), order.end(), [&](int a, int b) {
+        return CompareStringEx(LOCALE_NAME_USER_DEFAULT, NORM_IGNORECASE, tr(games[a].name), -1, tr(games[b].name),
+                               -1, nullptr, nullptr, 0) == CSTR_LESS_THAN;
+      });
+      for (int k : order) {
+        int at = (int)SendMessageW(list, LB_ADDSTRING, 0, (LPARAM)tr(games[k].name));
+        SendMessageW(list, LB_SETITEMDATA, at, k);
+        if (k == gameIdx) SendMessageW(list, LB_SETCURSEL, at, 0);
+      }
+      SetFocus(list);
+      return FALSE;
+    }
+    case WM_COMMAND:
+      if ((LOWORD(wp) == IDC_GAME_LIST && HIWORD(wp) == LBN_DBLCLK) || LOWORD(wp) == IDOK) {
+        HWND list = GetDlgItem(d, IDC_GAME_LIST);
+        int at = (int)SendMessageW(list, LB_GETCURSEL, 0, 0);
+        EndDialog(d, at < 0 ? -1 : (INT_PTR)SendMessageW(list, LB_GETITEMDATA, at, 0));
+        return TRUE;
+      }
+      if (LOWORD(wp) == IDCANCEL) {
+        EndDialog(d, -1);
+        return TRUE;
+      }
+      return FALSE;
+  }
+  return FALSE;
+}
+
+void playGame(int gi) {
+  if (gi < 0 || gi >= (int)gameList().size()) return;
+  abandon();
+  startGame(gi, randomSeed());
+}
+
+void selectGame() {
+  playGame((int)DialogBoxParamW(hInst, MAKEINTRESOURCEW(IDD_SELECT_GAME), hwnd, selectGameProc, 0));
+}
+
+// Help > Contents: how the program works, for every game.
+void showContents() {
+  std::wstring text = std::to_wstring(gameList().size()) +
+                      L" solitaire games, from GNOME AisleRiot. Choose one with Game > Select Game, or from Game > "
+                      L"Recently Played. The menu named after the game has its options, and Help > (the game's name) "
+                      L"explains its rules.\n\n" +
+                      CONTROLS +
+                      L"\n\nGame > Save Game As keeps a game to finish later, in your Saved Games folder; Game > Open "
+                      L"Saved Game opens it again. View > Card Style, Card Back and Background change how the cards "
+                      L"and table look.";
+  taskDialog(APP_NAME, L"AisleRiot Solitaire", text, {});
+}
+
+void showGameHelp() { taskDialog(APP_NAME, tr(game->name()), game->rules(), {}, CONTROLS); }
+
+// Help > Keyboard Shortcuts, grouped as in AisleRiot's shortcuts window.
+void showShortcuts() {
+  std::wstring text = std::wstring(L"General\n") +
+                      L"    Ctrl+N\tStart a new game\n"
+                      L"    Ctrl+O\tSelect Game\n"
+                      L"    Ctrl+D\tDeal\n"
+                      L"    Ctrl+Z\tUndo\n"
+                      L"    Ctrl+Shift+Z\tRedo\n"
+                      L"    F11\tFullscreen\n"
+                      L"    Ctrl+W\tClose window\n\n"
+                      L"Help\n"
+                      L"    Ctrl+H\tShow a hint\n"
+                      L"    F1\tShow Help\n"
+                      L"    Shift+F1\tShow Help for this game\n"
+                      L"    Ctrl+F1\tShow Keyboard Shortcuts\n\n"
+                      L"Also in this version\n"
+                      L"    F3\tMove cards to foundations\n"
+                      L"    Ctrl+S\tSave game as\n"
+                      L"    Ctrl+Shift+O\tOpen saved game\n"
+                      L"    F2, H, Ctrl+Y, F4\tNew game, hint, redo and statistics, as in the Windows games";
+  taskDialog(APP_NAME, tr(L"Keyboard Shortcuts"), text, {});
+}
+
+void setOption(bool& flag, const wchar_t* name, bool on) {
+  flag = on;
+  regSet(L"", name, on ? 1 : 0);
+  updateMenu();
 }
 
 LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
@@ -948,6 +1477,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
       hwnd = h;
       hStatus = CreateWindowExW(0, STATUSCLASSNAMEW, nullptr, WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP, 0, 0, 0, 0, h,
                                 (HMENU)1, hInst, nullptr);
+      createToolbar();
       SetTimer(h, TIMER_CLOCK, 1000, nullptr);
       return 0;
     case WM_SIZE:
@@ -966,16 +1496,16 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
       paint();
       return 0;
     case WM_LBUTTONDOWN:
-      onLDown(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+      onLDown(GET_X_LPARAM(lp), GET_Y_LPARAM(lp) - boardY);
       return 0;
     case WM_LBUTTONDBLCLK:
-      onDouble(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+      onDouble(GET_X_LPARAM(lp), GET_Y_LPARAM(lp) - boardY);
       return 0;
     case WM_MOUSEMOVE:
-      onMove(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+      onMove(GET_X_LPARAM(lp), GET_Y_LPARAM(lp) - boardY);
       return 0;
     case WM_LBUTTONUP:
-      onLUp(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+      onLUp(GET_X_LPARAM(lp), GET_Y_LPARAM(lp) - boardY);
       return 0;
     case WM_CAPTURECHANGED:
       if ((HWND)lp != h && mouseDown) {
@@ -1019,9 +1549,12 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         // Rebuild the menus in the new language.
         HMENU old = hMenu;
         buildMenu();
-        SetMenu(h, hMenu);
+        if (!fullscreen) SetMenu(h, hMenu);
         DestroyMenu(old);
         rebuildOptionsMenu();
+        rebuildRecentMenu();
+        rebuildControlMenu();
+        relabelToolbar();
         updateMenu();
         updateStatus();
         SetWindowTextW(h, (std::wstring(APP_NAME) + L" – " + tr(game->name())).c_str());
@@ -1033,9 +1566,8 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
           regSet(L"Options", gameList()[gameIdx].name, (DWORD)(id - ID_OPTION0));
           startGame(gameIdx, randomSeed(), id - ID_OPTION0);
         }
-      } else if (id >= ID_GAME0 && id < ID_GAME0 + (int)gameList().size()) {
-        abandon();
-        startGame(id - ID_GAME0, randomSeed());
+      } else if (id >= ID_RECENT0 && id < ID_RECENT0 + MAX_RECENT) {
+        playGame(recentGame(id - ID_RECENT0));
       } else if (id >= ID_BACK0 && id < ID_BACK0 + BACK_COUNT) {
         view.back = id - ID_BACK0;
         regSet(L"", L"CardBack", (DWORD)view.back);
@@ -1054,13 +1586,33 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
           case ID_RESTART: restartGame(); break;
           case ID_UNDO: undo(); break;
           case ID_REDO: redo(); break;
+          case ID_DEAL: dealCards(); break;
           case ID_HINT: hint(); break;
           case ID_AUTOPLAY: autoplay(); break;
           case ID_STATS: showStats(); break;
+          case ID_SELECT: selectGame(); break;
           case ID_EXIT: SendMessageW(h, WM_CLOSE, 0, 0); break;
-          case ID_HELP:
-            taskDialog(APP_NAME, tr(game->name()), game->rules(), {}, CONTROLS);
+          case ID_FULLSCREEN: setFullscreen(!fullscreen); break;
+          case ID_LEAVE_FULLSCREEN:
+            clearSelection();
+            setFullscreen(false);
             break;
+          case ID_TOOLBAR:
+            setOption(showToolbar, L"ShowToolbar", !showToolbar);
+            relayout();
+            break;
+          case ID_STATUSBAR:
+            setOption(showStatusbar, L"ShowStatusbar", !showStatusbar);
+            relayout();
+            break;
+          case ID_CLICKMOVE:
+            setOption(clickToMove, L"ClickToMove", !clickToMove);
+            clearSelection();
+            break;
+          case ID_SOUND: setOption(soundOn, L"Sound", !soundOn); break;
+          case ID_HELP: showContents(); break;
+          case ID_HELP_GAME: showGameHelp(); break;
+          case ID_SHORTCUTS: showShortcuts(); break;
           case ID_ABOUT:
             taskDialog(APP_NAME, L"AisleRiot Solitaire for Windows",
                        L"Version 1.2\n\nA native Windows collection of patience games, based on the games in "
@@ -1076,6 +1628,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_CLOSE:
       saveInProgress();
+      setFullscreen(false);
       regSet(L"", L"Maximized", IsZoomed(h) ? 1 : 0);
       DestroyWindow(h);
       return 0;
@@ -1271,6 +1824,102 @@ int cliMenus(const std::vector<std::wstring>& a) {
   return 0;
 }
 
+// --uitest OUT.txt : the menus' rules and the mouse code, without a window:
+// Click to Move and dragging play the first hinted move of some deals, Deal
+// is in Control only for games with a stock, and Restart, Hint and the game
+// options are enabled when AisleRiot enables them.
+int cliUiTest(const std::vector<std::wstring>& a) {
+  if (a.size() < 3) return 2;
+  std::wstring out;
+  int failures = 0;
+  auto expect = [&](bool ok, const std::wstring& what) {
+    if (!ok) ++failures;
+    out += (ok ? L"ok    " : L"FAIL  ") + what + L"\n";
+  };
+  auto grayed = [](int id) { return (GetMenuState(hMenu, id, MF_BYCOMMAND) & MF_GRAYED) != 0; };
+  auto present = [](HMENU m, int id) { return GetMenuState(m, id, MF_BYCOMMAND) != (UINT)-1; };
+  boardW = 1000;
+  boardH = 700;
+  buildMenu();
+  int klondike = findGame(L"Klondike"), freecell = findGame(L"FreeCell");
+
+  startGame(klondike, 7);
+  wchar_t text[128] = L"";
+  GetMenuStringW(hMenu, OPTIONS_MENU_POS, text, 128, MF_BYPOSITION);
+  expect(std::wstring(text) == L"Klondike", L"the game's menu is called Klondike");
+  expect(present(hControlMenu, ID_DEAL), L"Klondike has Control > Deal");
+  expect(grayed(ID_RESTART) && grayed(ID_UNDO), L"Restart and Undo grayed before the first move");
+  expect(!grayed(ID_OPTION0), L"options enabled before the first move");
+  dealCards();
+  expect(undoStack.size() == 1, L"Deal deals");
+  expect(!grayed(ID_RESTART) && !grayed(ID_UNDO), L"Restart and Undo enabled after a move");
+  expect(grayed(ID_OPTION0), L"options grayed once the game has started");
+
+  startGame(freecell, 7);
+  expect(!present(hControlMenu, ID_DEAL), L"FreeCell has no Control > Deal");
+  expect(present(hControlMenu, ID_HINT) && present(hControlMenu, ID_CLICKMOVE), L"FreeCell's Control menu is complete");
+
+  // A point on card `i` of pile `p` that isn't covered by the next card.
+  auto at = [](int p, int i, int& x, int& y) {
+    const Pile& pl = game->piles[p];
+    if (pl.cards.empty()) {
+      Box b = view.slot(*game, p);
+      x = (int)(b.x + b.w / 2);
+      y = (int)(b.y + b.h / 2);
+      return;
+    }
+    auto b = view.cardBoxes(*game, p);
+    int k = i < 0 ? (int)b.size() - 1 : i;
+    x = (int)(b[k].x + b[k].w / 2);
+    y = (int)(b[k].y + std::min(b[k].h / 2, view.cw * 0.12f));
+  };
+  int clickOk = 0, dragOk = 0, deselectOk = 0, tried = 0;
+  for (int gi : {klondike, freecell, findGame(L"Spider"), findGame(L"Yukon")})
+    for (uint32_t seed = 1; seed <= 15; ++seed) {
+      startGame(gi, seed);
+      auto ms = game->hintMoves();
+      if (ms.empty() || ms[0].src == game->stock) continue;
+      Move m = ms[0];
+      ++tried;
+      uint64_t before = game->hash();
+      int sx, sy, dx, dy;
+      at(m.src, m.idx, sx, sy);
+      at(m.dst, -1, dx, dy);
+      // Click to Move: select, click the selected card again, select, move.
+      clickToMove = true;
+      onLDown(sx, sy);
+      onLUp(sx, sy);
+      bool selected = view.selSrc == m.src && view.selIdx == m.idx;
+      onLDown(sx, sy);
+      onLUp(sx, sy);
+      if (selected && view.selSrc < 0) ++deselectOk;
+      onLDown(sx, sy);
+      onLUp(sx, sy);
+      onLDown(dx, dy);
+      onLUp(dx, dy);
+      if (selected && undoStack.size() == 1 && game->hash() != before && view.selSrc < 0) ++clickOk;
+      // Dragging, with Click to Move off.
+      startGame(gi, seed);
+      clickToMove = false;
+      onLDown(sx, sy);
+      onMove(dx, dy);
+      onLUp(dx, dy);
+      if (undoStack.size() == 1 && game->hash() != before) ++dragOk;
+    }
+  clickToMove = false;
+  out += L"      " + std::to_wstring(tried) + L" deals tried\n";
+  expect(tried > 20 && clickOk == tried, L"Click to Move plays the hinted move (" + std::to_wstring(clickOk) + L")");
+  expect(deselectOk == tried, L"clicking the selected card deselects it (" + std::to_wstring(deselectOk) + L")");
+  expect(dragOk == tried, L"dragging plays the hinted move (" + std::to_wstring(dragOk) + L")");
+  out += failures ? L"FAILED\n" : L"ALL OK\n";
+  FILE* f = _wfopen(a[2].c_str(), L"wb");
+  if (!f) return 4;
+  std::string u = utf8(out);
+  fwrite(u.data(), 1, u.size(), f);
+  fclose(f);
+  return failures ? 1 : 0;
+}
+
 // --icons DIR : app icon PNGs at the standard sizes
 int cliIcons(const std::vector<std::wstring>& a) {
   if (a.size() < 3) return 2;
@@ -1381,6 +2030,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     if (args[1] == L"--cards") rc = cliCards(args);
     if (args[1] == L"--savetest") rc = cliSaveTest(args);
     if (args[1] == L"--menus") rc = cliMenus(args);
+    if (args[1] == L"--uitest") rc = cliUiTest(args);
     if (args[1] == L"--selftest") rc = cliSelfTest(args);
     if (args[1] == L"--register-gameux") rc = GamesExplorer(true);
     if (args[1] == L"--unregister-gameux") rc = GamesExplorer(false);
@@ -1407,6 +2057,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
 
   view.back = (int)std::min<DWORD>(regGet(L"", L"CardBack", 0), BACK_COUNT - 1);
   view.felt = (int)std::min<DWORD>(regGet(L"", L"Background", 0), FELT_COUNT - 1);
+  showToolbar = regGet(L"", L"ShowToolbar", 1) != 0;
+  showStatusbar = regGet(L"", L"ShowStatusbar", 1) != 0;
+  clickToMove = regGet(L"", L"ClickToMove", 0) != 0;
+  soundOn = regGet(L"", L"Sound", 0) != 0;
   std::wstring style = regGetStr(L"CardStyle");
   if (!style.empty()) applyStyle(view, style, &styleSetting);  // stays Standard if the pictures are gone
   {
@@ -1441,11 +2095,30 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
   UpdateWindow(hwnd);
   if (!openErr.empty()) taskDialog(APP_NAME, L"The saved game could not be opened", openErr, {});
 
+  // AisleRiot's shortcuts, then this version's own, then the Windows games'
+  // (F2, H, Ctrl+Y, F4), which still work.
   ACCEL acc[] = {
-      {FVIRTKEY, VK_F2, ID_NEW},          {FVIRTKEY | FCONTROL, 'N', ID_NEW}, {FVIRTKEY | FCONTROL, 'Z', ID_UNDO},
-      {FVIRTKEY | FCONTROL, 'Y', ID_REDO}, {FVIRTKEY, 'H', ID_HINT},          {FVIRTKEY, VK_F3, ID_AUTOPLAY},
-      {FVIRTKEY, VK_F4, ID_STATS},        {FVIRTKEY, VK_F1, ID_HELP},         {FVIRTKEY | FCONTROL, 'S', ID_SAVE},
-      {FVIRTKEY | FCONTROL, 'O', ID_OPEN},
+      {FVIRTKEY | FCONTROL, 'N', ID_NEW},
+      {FVIRTKEY | FCONTROL, 'O', ID_SELECT},
+      {FVIRTKEY | FCONTROL, 'W', ID_EXIT},
+      {FVIRTKEY, VK_F11, ID_FULLSCREEN},
+      {FVIRTKEY | FCONTROL, 'Z', ID_UNDO},
+      {FVIRTKEY | FCONTROL | FSHIFT, 'Z', ID_REDO},
+      {FVIRTKEY | FCONTROL, 'D', ID_DEAL},
+      {FVIRTKEY | FCONTROL, 'H', ID_HINT},
+      {FVIRTKEY, VK_F1, ID_HELP},
+      {FVIRTKEY | FSHIFT, VK_F1, ID_HELP_GAME},
+      {FVIRTKEY | FCONTROL, VK_F1, ID_SHORTCUTS},
+      {FVIRTKEY | FCONTROL | FSHIFT, VK_OEM_2, ID_SHORTCUTS},  // Ctrl+?
+      {FVIRTKEY | FCONTROL, VK_OEM_2, ID_SHORTCUTS},
+      {FVIRTKEY, VK_ESCAPE, ID_LEAVE_FULLSCREEN},
+      {FVIRTKEY, VK_F3, ID_AUTOPLAY},
+      {FVIRTKEY | FCONTROL, 'S', ID_SAVE},
+      {FVIRTKEY | FCONTROL | FSHIFT, 'O', ID_OPEN},
+      {FVIRTKEY, VK_F2, ID_NEW},
+      {FVIRTKEY, 'H', ID_HINT},
+      {FVIRTKEY | FCONTROL, 'Y', ID_REDO},
+      {FVIRTKEY, VK_F4, ID_STATS},
   };
   HACCEL hAcc = CreateAcceleratorTableW(acc, (int)(sizeof acc / sizeof acc[0]));
   MSG m;

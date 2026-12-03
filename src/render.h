@@ -53,6 +53,7 @@ class View {
     float mx = 0, my = 0;  // mouse
   } drag;
   int hintSrc = -1, hintIdx = -1, hintDst = -1;
+  int selSrc = -1, selIdx = -1;  // Click to Move: the picked-up cards
   bool hintStock = false;
   int back = 0, felt = 0;
 
