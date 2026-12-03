@@ -1387,11 +1387,29 @@ HBITMAP iconDib(int theme, int icon, int size) {
   return dib;
 }
 
-HIMAGELIST toolImages(int size) {
+// The toolbar's icons; `disabled` makes them gray and faint. (The toolbar's
+// own graying leaves dark one-colour icons, as in the Windows and Adwaita
+// themes, looking much as they do when enabled.)
+HIMAGELIST toolImages(int size, bool disabled = false) {
   HIMAGELIST il = ImageList_Create(size, size, ILC_COLOR32, TI_COUNT, 0);
   for (int k = 0; k < TI_COUNT; ++k) {
     HBITMAP dib = iconDib(iconTheme, k, size);
     if (!dib) dib = iconDib(THEME_PAINTED, k, size);
+    DIBSECTION ds;
+    if (disabled && dib && GetObjectW(dib, sizeof ds, &ds) == sizeof ds) {
+      auto* px = (uint8_t*)ds.dsBm.bmBits;
+      for (int i = 0; i < size * size; ++i, px += 4) {
+        // The pixels are premultiplied: take the colour's gray, move it
+        // toward a light gray, and draw it at 45% opacity.
+        int a = px[3];
+        if (a == 0) continue;
+        int gray = (px[0] * 11 + px[1] * 59 + px[2] * 30) / 100 * 255 / a;
+        int g2 = (std::min(gray, 255) + 2 * 170) / 3;
+        int na = a * 45 / 100;
+        px[0] = px[1] = px[2] = (uint8_t)(g2 * na / 255);
+        px[3] = (uint8_t)na;
+      }
+    }
     ImageList_Add(il, dib, nullptr);
     DeleteObject(dib);
   }
@@ -1441,7 +1459,7 @@ const ToolButton TOOL_BUTTONS[] = {
     {TI_DEAL, ID_DEAL, L"Deal next card or cards"}, {TI_HINT, ID_HINT, L"Get a hint for your next move"},
     {-1, 0, nullptr},                            {TI_LEAVE, ID_LEAVE_FULLSCREEN, L"Leave Fullscreen"},
 };
-HIMAGELIST hToolImages = nullptr;
+HIMAGELIST hToolImages = nullptr, hToolImagesOff = nullptr;
 int toolIconSize = 24;
 
 // Shows the toolbar and menus in `theme`, and remembers it.
@@ -1452,10 +1470,13 @@ void setIconTheme(int theme, bool inMenus) {
   regSet(L"", L"IconTheme", (DWORD)theme);
   regSet(L"", L"MenuIcons", inMenus ? 1 : 0);
   if (hToolbar) {
-    HIMAGELIST old = hToolImages;
+    HIMAGELIST old = hToolImages, oldOff = hToolImagesOff;
     hToolImages = toolImages(toolIconSize);
+    hToolImagesOff = toolImages(toolIconSize, true);
     SendMessageW(hToolbar, TB_SETIMAGELIST, 0, (LPARAM)hToolImages);
+    SendMessageW(hToolbar, TB_SETDISABLEDIMAGELIST, 0, (LPARAM)hToolImagesOff);
     if (old) ImageList_Destroy(old);
+    if (oldOff) ImageList_Destroy(oldOff);
     InvalidateRect(hToolbar, nullptr, TRUE);
   }
   applyMenuIcons();
@@ -1473,7 +1494,9 @@ void createToolbar() {
   ReleaseDC(nullptr, dc);
   toolIconSize = MulDiv(24, dpi, 96);
   hToolImages = toolImages(toolIconSize);
+  hToolImagesOff = toolImages(toolIconSize, true);
   SendMessageW(hToolbar, TB_SETIMAGELIST, 0, (LPARAM)hToolImages);
+  SendMessageW(hToolbar, TB_SETDISABLEDIMAGELIST, 0, (LPARAM)hToolImagesOff);
   std::vector<TBBUTTON> bs;
   for (const auto& b : TOOL_BUTTONS) {
     TBBUTTON t = {};
