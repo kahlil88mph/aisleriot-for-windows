@@ -5,6 +5,7 @@
 #include <mmsystem.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shlwapi.h>
 #include <shobjidl.h>
 #include <knownfolders.h>
 #include <gdiplus.h>
@@ -89,6 +90,7 @@ void syncToolbar();
 std::wstring menuLabel(std::wstring s);
 void rebuildRecentMenu();
 void rebuildControlMenu();
+void applyMenuIcons();
 
 void playSound(Sound s) {
   if (soundOn && hInst) PlaySoundW(MAKEINTRESOURCEW(s), hInst, SND_RESOURCE | SND_ASYNC | SND_NODEFAULT);
@@ -1007,6 +1009,7 @@ void rebuildControlMenu() {
   AppendMenuW(c, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(c, MF_STRING, ID_CLICKMOVE, tr(L"&Click to Move"));
   AppendMenuW(c, MF_STRING, ID_SOUND, tr(L"&Sound"));
+  applyMenuIcons();
 }
 
 void buildMenu() {
@@ -1057,6 +1060,7 @@ void buildMenu() {
   AppendMenuW(hHelpMenu, MF_STRING, ID_SHORTCUTS, tr(L"&Keyboard Shortcuts"));
   AppendMenuW(hHelpMenu, MF_STRING, ID_ABOUT, tr(L"&About"));
   AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)hHelpMenu, tr(L"&Help"));
+  applyMenuIcons();
 }
 
 // ------------------------------------------------------------ toolbar
@@ -1246,28 +1250,184 @@ void drawToolIcon(Gdiplus::Graphics& g, int icon, float s) {
   }
 }
 
+// ------------------------------------------------------------ icon themes
+
+// The toolbar and menu icons come from one of these themes (View in Change
+// Appearance). The two GNOME themes are AisleRiot's own icons on Linux (see
+// tools/make_icons.py); Windows uses the system's icon font, so it is offered
+// only where Windows has one (10 and later); Painted is drawn here (drawToolIcon).
+enum IconTheme { THEME_GNOME, THEME_ADWAITA, THEME_WINDOWS, THEME_PAINTED, THEME_COUNT };
+const wchar_t* const THEME_NAMES[THEME_COUNT] = {L"GNOME", L"GNOME Adwaita", L"Windows", L"Painted"};
+enum IconId {
+  IC_NEW, IC_RESTART, IC_SELECT, IC_UNDO, IC_REDO, IC_DEAL, IC_HINT, IC_LEAVE, IC_FULLSCREEN, IC_CLOSE, IC_OPEN,
+  IC_SAVE, IC_HELP, IC_ABOUT, IC_COUNT
+};
+static_assert((int)IC_LEAVE == (int)TI_LEAVE && (int)TI_COUNT == (int)IC_LEAVE + 1, "toolbar icons come first");
+const int ICON_SIZES[4] = {16, 24, 32, 48};  // res/icons.rc
+// Windows' icon font glyphs (Segoe MDL2 Assets / Segoe Fluent Icons) for each icon.
+const wchar_t WINDOWS_GLYPHS[IC_COUNT] = {0xE710, 0xE72C, 0xE8A9, 0xE7A7, 0xE7A6, 0xE8B1, 0xE946,
+                                          0xE73F, 0xE740, 0xE8BB, 0xE8E5, 0xE792, 0xE897, 0xE946};
+
+int iconTheme = THEME_GNOME;
+bool menuIcons = true;
+
+int CALLBACK fontFound(const LOGFONTW*, const TEXTMETRICW*, DWORD, LPARAM found) {
+  *(bool*)found = true;
+  return 0;
+}
+
+// The icon font's name, or "" before Windows 10.
+const wchar_t* windowsIconFont() {
+  static std::wstring font = [] {
+    std::wstring found;
+    HDC dc = GetDC(nullptr);
+    for (const wchar_t* name : {L"Segoe Fluent Icons", L"Segoe MDL2 Assets"}) {
+      LOGFONTW lf = {};
+      lf.lfCharSet = DEFAULT_CHARSET;
+      wcscpy(lf.lfFaceName, name);
+      bool have = false;
+      EnumFontFamiliesExW(dc, &lf, fontFound, (LPARAM)&have, 0);
+      if (have) {
+        found = name;
+        break;
+      }
+    }
+    ReleaseDC(nullptr, dc);
+    return found;
+  }();
+  return font.c_str();
+}
+
+bool themeAvailable(int theme) { return theme != THEME_WINDOWS || *windowsIconFont(); }
+
+// A GNOME theme's icon at the size nearest above `size` (kept for the program's run).
+Gdiplus::Bitmap* themeBitmap(int theme, int icon, int size) {
+  static Gdiplus::Bitmap* cache[2][IC_COUNT][4] = {};
+  int z = 0;
+  while (z < 3 && ICON_SIZES[z] < size) ++z;
+  Gdiplus::Bitmap*& b = cache[theme][icon][z];
+  if (!b) {
+    HRSRC r = FindResourceW(hInst, MAKEINTRESOURCEW(2000 + theme * 100 + icon * 4 + z), (LPCWSTR)RT_RCDATA);
+    if (!r) return nullptr;
+    DWORD n = SizeofResource(hInst, r);
+    const void* data = LockResource(LoadResource(hInst, r));
+    IStream* s = SHCreateMemStream((const BYTE*)data, n);
+    if (!s) return nullptr;
+    Gdiplus::Bitmap* png = Gdiplus::Bitmap::FromStream(s);
+    s->Release();
+    if (!png || png->GetLastStatus() != Gdiplus::Ok) {
+      delete png;
+      return nullptr;
+    }
+    // A copy, so the bitmap doesn't depend on the stream.
+    int w = (int)png->GetWidth(), h = (int)png->GetHeight();
+    b = new Gdiplus::Bitmap(w, h, PixelFormat32bppPARGB);
+    Gdiplus::Graphics g(b);
+    g.DrawImage(png, 0, 0, w, h);
+    delete png;
+  }
+  return b;
+}
+
+// Draws `icon` from `theme` in a size x size square; false if the theme has no such icon.
+bool drawThemeIcon(Gdiplus::Graphics& g, int theme, int icon, int size) {
+  using namespace Gdiplus;
+  switch (theme) {
+    case THEME_GNOME:
+    case THEME_ADWAITA: {
+      Bitmap* b = themeBitmap(theme, icon, size);
+      if (!b) return false;
+      g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
+      g.SetPixelOffsetMode(PixelOffsetModeHighQuality);
+      g.DrawImage(b, RectF(0, 0, (REAL)size, (REAL)size), 0, 0, (REAL)b->GetWidth(), (REAL)b->GetHeight(), UnitPixel);
+      return true;
+    }
+    case THEME_WINDOWS: {
+      if (!*windowsIconFont()) return false;
+      FontFamily ff(windowsIconFont());
+      Font f(&ff, size * 0.75f, FontStyleRegular, UnitPixel);
+      SolidBrush ink(Color(255, 26, 26, 26));
+      StringFormat sf;
+      sf.SetAlignment(StringAlignmentCenter);
+      sf.SetLineAlignment(StringAlignmentCenter);
+      g.SetTextRenderingHint(TextRenderingHintAntiAlias);
+      wchar_t s[2] = {WINDOWS_GLYPHS[icon], 0};
+      g.DrawString(s, 1, &f, RectF(0, 0, (REAL)size, (REAL)size), &sf, &ink);
+      return true;
+    }
+    default:
+      if (icon >= TI_COUNT) return false;
+      drawToolIcon(g, icon, (float)size);
+      return true;
+  }
+}
+
+// A 32-bit premultiplied bitmap of `icon`, for a toolbar or menu; nullptr if the theme has none.
+HBITMAP iconDib(int theme, int icon, int size) {
+  BITMAPINFO bi = {};
+  bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+  bi.bmiHeader.biWidth = size;
+  bi.bmiHeader.biHeight = -size;
+  bi.bmiHeader.biPlanes = 1;
+  bi.bmiHeader.biBitCount = 32;
+  void* bits = nullptr;
+  HBITMAP dib = CreateDIBSection(nullptr, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+  if (!dib) return nullptr;
+  memset(bits, 0, (size_t)size * size * 4);
+  bool drawn;
+  {
+    Gdiplus::Bitmap b(size, size, size * 4, PixelFormat32bppPARGB, (BYTE*)bits);
+    Gdiplus::Graphics g(&b);
+    drawn = drawThemeIcon(g, theme, icon, size);
+  }
+  if (!drawn) {
+    DeleteObject(dib);
+    return nullptr;
+  }
+  return dib;
+}
+
 HIMAGELIST toolImages(int size) {
   HIMAGELIST il = ImageList_Create(size, size, ILC_COLOR32, TI_COUNT, 0);
   for (int k = 0; k < TI_COUNT; ++k) {
-    BITMAPINFO bi = {};
-    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
-    bi.bmiHeader.biWidth = size;
-    bi.bmiHeader.biHeight = -size;
-    bi.bmiHeader.biPlanes = 1;
-    bi.bmiHeader.biBitCount = 32;
-    void* bits = nullptr;
-    HBITMAP dib = CreateDIBSection(nullptr, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
-    if (!dib) continue;
-    memset(bits, 0, (size_t)size * size * 4);
-    {
-      Gdiplus::Bitmap b(size, size, size * 4, PixelFormat32bppPARGB, (BYTE*)bits);
-      Gdiplus::Graphics g(&b);
-      drawToolIcon(g, k, (float)size);
-    }
+    HBITMAP dib = iconDib(iconTheme, k, size);
+    if (!dib) dib = iconDib(THEME_PAINTED, k, size);
     ImageList_Add(il, dib, nullptr);
     DeleteObject(dib);
   }
   return il;
+}
+
+// Menu items with an icon, as in AisleRiot's menus.
+const struct {
+  int id, icon;
+} MENU_ICONS[] = {
+    {ID_NEW, IC_NEW},   {ID_RESTART, IC_RESTART}, {ID_SELECT, IC_SELECT}, {ID_OPEN, IC_OPEN},
+    {ID_SAVE, IC_SAVE}, {ID_EXIT, IC_CLOSE},      {ID_UNDO, IC_UNDO},     {ID_REDO, IC_REDO},
+    {ID_DEAL, IC_DEAL}, {ID_HINT, IC_HINT},       {ID_HELP, IC_HELP},     {ID_HELP_GAME, IC_HELP},
+    {ID_ABOUT, IC_ABOUT},
+};
+HBITMAP menuBitmaps[IC_COUNT] = {};
+int menuBitmapsTheme = -1;
+
+void applyMenuIcons() {
+  if (!hMenu) return;
+  if (menuBitmapsTheme != iconTheme) {
+    for (HBITMAP& b : menuBitmaps) {
+      if (b) DeleteObject(b);
+      b = nullptr;
+    }
+    int size = GetSystemMetrics(SM_CXSMICON);
+    for (int k = 0; k < IC_COUNT; ++k) menuBitmaps[k] = iconDib(iconTheme, k, size);
+    menuBitmapsTheme = iconTheme;
+  }
+  for (const auto& m : MENU_ICONS) {
+    MENUITEMINFOW mi = {};
+    mi.cbSize = sizeof mi;
+    mi.fMask = MIIM_BITMAP;
+    mi.hbmpItem = menuIcons ? menuBitmaps[m.icon] : nullptr;
+    SetMenuItemInfoW(hMenu, m.id, FALSE, &mi);
+  }
 }
 
 struct ToolButton {
@@ -1282,6 +1442,25 @@ const ToolButton TOOL_BUTTONS[] = {
     {-1, 0, nullptr},                            {TI_LEAVE, ID_LEAVE_FULLSCREEN, L"Leave Fullscreen"},
 };
 HIMAGELIST hToolImages = nullptr;
+int toolIconSize = 24;
+
+// Shows the toolbar and menus in `theme`, and remembers it.
+void setIconTheme(int theme, bool inMenus) {
+  if (!themeAvailable(theme)) theme = THEME_PAINTED;
+  iconTheme = theme;
+  menuIcons = inMenus;
+  regSet(L"", L"IconTheme", (DWORD)theme);
+  regSet(L"", L"MenuIcons", inMenus ? 1 : 0);
+  if (hToolbar) {
+    HIMAGELIST old = hToolImages;
+    hToolImages = toolImages(toolIconSize);
+    SendMessageW(hToolbar, TB_SETIMAGELIST, 0, (LPARAM)hToolImages);
+    if (old) ImageList_Destroy(old);
+    InvalidateRect(hToolbar, nullptr, TRUE);
+  }
+  applyMenuIcons();
+  DrawMenuBar(hwnd);
+}
 
 void createToolbar() {
   hToolbar = CreateWindowExW(0, TOOLBARCLASSNAMEW, nullptr,
@@ -1292,7 +1471,8 @@ void createToolbar() {
   HDC dc = GetDC(nullptr);
   int dpi = GetDeviceCaps(dc, LOGPIXELSY);
   ReleaseDC(nullptr, dc);
-  hToolImages = toolImages(MulDiv(24, dpi, 96));
+  toolIconSize = MulDiv(24, dpi, 96);
+  hToolImages = toolImages(toolIconSize);
   SendMessageW(hToolbar, TB_SETIMAGELIST, 0, (LPARAM)hToolImages);
   std::vector<TBBUTTON> bs;
   for (const auto& b : TOOL_BUTTONS) {
@@ -1499,7 +1679,8 @@ void selectGame() {
 // style, card back and background. The choice applies when OK is pressed.
 enum : int {
   IDD_APPEARANCE = 110, IDC_STYLE_LIST = 111, IDC_BACK_LIST = 112, IDC_FELT_LIST = 113,
-  IDC_STYLE_LABEL = 114, IDC_BACK_LABEL = 115, IDC_FELT_LABEL = 116, IDC_ADD_PICTURES = 117
+  IDC_STYLE_LABEL = 114, IDC_BACK_LABEL = 115, IDC_FELT_LABEL = 116, IDC_ADD_PICTURES = 117,
+  IDC_ICONS_LABEL = 118, IDC_ICON_THEME = 119, IDC_MENU_ICONS = 120
 };
 
 std::wstring withoutAmpersand(const wchar_t* s) {
@@ -1659,6 +1840,16 @@ INT_PTR CALLBACK appearanceProc(HWND d, UINT msg, WPARAM wp, LPARAM lp) {
           },
           [](int k) { return withoutAmpersand(tr(FELT_NAMES[k])); }, view.felt);
       refreshBacks(d);
+      SetDlgItemTextW(d, IDC_ICONS_LABEL, L"&Icons:");
+      SetDlgItemTextW(d, IDC_MENU_ICONS, L"Show icons in &menus");
+      HWND combo = GetDlgItem(d, IDC_ICON_THEME);
+      for (int k = 0; k < THEME_COUNT; ++k) {
+        if (!themeAvailable(k)) continue;
+        int at = (int)SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)THEME_NAMES[k]);
+        SendMessageW(combo, CB_SETITEMDATA, at, k);
+        if (k == iconTheme) SendMessageW(combo, CB_SETCURSEL, at, 0);
+      }
+      CheckDlgButton(d, IDC_MENU_ICONS, menuIcons ? BST_CHECKED : BST_UNCHECKED);
       SetFocus(GetDlgItem(d, IDC_STYLE_LIST));
       return FALSE;
     }
@@ -1696,6 +1887,11 @@ INT_PTR CALLBACK appearanceProc(HWND d, UINT msg, WPARAM wp, LPARAM lp) {
             view.felt = felt;
             regSet(L"", L"Background", (DWORD)felt);
           }
+          HWND combo = GetDlgItem(d, IDC_ICON_THEME);
+          int at = (int)SendMessageW(combo, CB_GETCURSEL, 0, 0);
+          int theme = at < 0 ? iconTheme : (int)SendMessageW(combo, CB_GETITEMDATA, at, 0);
+          bool inMenus = IsDlgButtonChecked(d, IDC_MENU_ICONS) == BST_CHECKED;
+          if (theme != iconTheme || inMenus != menuIcons) setIconTheme(theme, inMenus);
           EndDialog(d, IDOK);
           return TRUE;
         }
@@ -2231,24 +2427,76 @@ int cliIcons(const std::vector<std::wstring>& a) {
     }
     if (!savePng(bmp, a[2] + L"\\icon_" + std::to_wstring(s) + L".png")) return 4;
   }
-  // The toolbar's icons in a row, at the sizes used from 96 to 192 dpi.
-  for (int s : {24, 30, 36, 48}) {
-    Gdiplus::Bitmap bmp(s * TI_COUNT + 4 * (TI_COUNT + 1), s + 8, PixelFormat32bppARGB);
+  // Each theme's icons in a row (the toolbar's first), at the sizes used from 96 to 192 dpi.
+  for (int s : {16, 24, 36, 48}) {
+    Gdiplus::Bitmap bmp(s * IC_COUNT + 4 * (IC_COUNT + 1), (s + 4) * THEME_COUNT + 4, PixelFormat32bppARGB);
     {
       Gdiplus::Graphics g(&bmp);
       g.Clear(Gdiplus::Color(255, 240, 240, 240));
-      for (int k = 0; k < TI_COUNT; ++k) {
-        g.ResetTransform();
-        g.TranslateTransform((float)(4 + k * (s + 4)), 4);
-        drawToolIcon(g, k, (float)s);
-      }
+      for (int t = 0; t < THEME_COUNT; ++t)
+        for (int k = 0; k < IC_COUNT; ++k) {
+          g.ResetTransform();
+          g.TranslateTransform((float)(4 + k * (s + 4)), (float)(4 + t * (s + 4)));
+          drawThemeIcon(g, t, k, s);
+        }
     }
-    if (!savePng(bmp, a[2] + L"\\toolbar_" + std::to_wstring(s) + L".png")) return 4;
+    if (!savePng(bmp, a[2] + L"\\icons_" + std::to_wstring(s) + L".png")) return 4;
   }
   return 0;
 }
 
 // --selftest OUT.txt [DEALS] : deal, play greedily and check invariants for every game
+// --fittest OUT.txt : for every game, the card size at a few window sizes and
+// how tightly its fanned columns squeeze while playing (the smallest gap
+// between face-up cards, in card widths; 0.27 is no squeeze). Under 0.12 is
+// tight but shows the top of each card's corner; under 0.05 fails.
+int cliFitTest(const std::vector<std::wstring>& a) {
+  if (a.size() < 3) return 2;
+  const int sizes[][2] = {{1045, 610}, {1350, 700}, {800, 540}};
+  std::wstring out;
+  int failures = 0;
+  for (const auto& info : gameList()) {
+    std::wstring line = info.name;
+    line.resize(24, L' ');
+    bool bad = false, tight = false;
+    for (const auto& sz : sizes) {
+      float minGap = 0.27f;
+      View v;
+      for (int s = 1; s <= 20; ++s) {
+        auto g = info.make();
+        g->option = g->defaultOption();
+        g->newDeal((uint32_t)s);
+        v.layout(*g, sz[0], sz[1]);
+        std::unordered_set<uint64_t> seen{g->hash()};
+        for (int step = 0; step < 400; ++step) {
+          for (int p = 0; p < (int)g->piles.size(); ++p) {
+            const Pile& pl = g->piles[p];
+            if (pl.fan != Fan::Down || pl.cards.size() < 2) continue;
+            auto b = v.cardBoxes(*g, p);
+            for (size_t k = 0; k + 1 < b.size(); ++k)
+              if (pl.cards[k].up) minGap = std::min(minGap, (b[k + 1].y - b[k].y) / v.cw);
+          }
+          if (g->won() || !greedyStep(*g, seen)) break;
+        }
+      }
+      wchar_t buf[64];
+      swprintf(buf, 64, L"  %dx%d: card %3.0f px, gap %.2f", sz[0], sz[1], v.cw, minGap);
+      line += buf;
+      if (minGap < 0.05f) bad = true;
+      if (minGap < 0.12f) tight = true;
+    }
+    if (bad) ++failures;
+    out += (bad ? L"FAIL  " : tight ? L"tight " : L"ok    ") + line + L"\n";
+  }
+  out += failures ? L"FAILED\n" : L"ALL OK\n";
+  std::string u = utf8(out);
+  FILE* f = _wfopen(a[2].c_str(), L"wb");
+  if (!f) return 3;
+  fwrite(u.data(), 1, u.size(), f);
+  fclose(f);
+  return failures ? 1 : 0;
+}
+
 int cliSelfTest(const std::vector<std::wstring>& a) {
   if (a.size() < 3) return 2;
   int deals = a.size() > 3 ? _wtoi(a[3].c_str()) : 50;
@@ -2346,6 +2594,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     if (args[1] == L"--menus") rc = cliMenus(args);
     if (args[1] == L"--uitest") rc = cliUiTest(args);
     if (args[1] == L"--selftest") rc = cliSelfTest(args);
+    if (args[1] == L"--fittest") rc = cliFitTest(args);
     if (args[1] == L"--register-gameux") rc = GamesExplorer(true);
     if (args[1] == L"--unregister-gameux") rc = GamesExplorer(false);
     if (rc != -1) {
@@ -2375,6 +2624,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
   showStatusbar = regGet(L"", L"ShowStatusbar", 1) != 0;
   clickToMove = regGet(L"", L"ClickToMove", 0) != 0;
   soundOn = regGet(L"", L"Sound", 0) != 0;
+  iconTheme = (int)std::min<DWORD>(regGet(L"", L"IconTheme", THEME_GNOME), THEME_COUNT - 1);
+  if (!themeAvailable(iconTheme)) iconTheme = THEME_PAINTED;
+  menuIcons = regGet(L"", L"MenuIcons", 1) != 0;
   std::wstring style = regGetStr(L"CardStyle");
   if (!style.empty()) applyStyle(view, style, &styleSetting);  // stays Standard if the pictures are gone
   {

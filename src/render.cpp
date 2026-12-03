@@ -797,13 +797,43 @@ void View::drawCard(Graphics& g, const Card& c, float x, float y) {
   if (b) blit(g, b, x, y);
 }
 
+// Room left below a fanned column for its spread cards, in card widths: a
+// share of the room the game's layout leaves for it (layoutH, enough for its
+// longest column in full), but at least about nine face-up cards.
+constexpr float FAN_SHARE = 0.55f;
+constexpr float FAN_MIN = 9 * 0.27f;
+
+// The nearest pile below pile `p` that overlaps it sideways, or -1.
+static int pileBelow(const Game& g, int p) {
+  const Pile& a = g.piles[p];
+  int best = -1;
+  for (int q = 0; q < (int)g.piles.size(); ++q) {
+    const Pile& b = g.piles[q];
+    if (q == p || b.y <= a.y + 0.01f || std::fabs(b.x - a.x) >= 0.99f) continue;
+    if (best < 0 || b.y < g.piles[best].y) best = q;
+  }
+  return best;
+}
+
 void View::layout(const Game& g, int W, int H) {
   w = W;
   h = H;
   const float m = 0.35f;
+  // A game's layoutH leaves room for its longest column spread out in full,
+  // which makes the cards small. Columns squeeze to fit (cardBoxes), so leave
+  // less room below each column (FAN_SHARE).
+  float needH = 0, fixedH = 0;
+  for (int p = 0; p < (int)g.piles.size(); ++p) {
+    const Pile& pl = g.piles[p];
+    float bottom = pl.y + CARD_H;
+    fixedH = std::max(fixedH, bottom);
+    if (pl.fan == Fan::Down && pileBelow(g, p) < 0) bottom += std::max(FAN_MIN, FAN_SHARE * (g.layoutH - bottom));
+    needH = std::max(needH, bottom);
+  }
+  needH = std::max(fixedH, std::min(needH, g.layoutH));
   float s1 = W / (g.layoutW + 2 * m);
-  float s2 = H / (g.layoutH + 1.6f * m);
-  cw = std::floor(std::max(24.0f, std::min(std::min(s1, s2), 170.0f)));
+  float s2 = H / (needH + 1.6f * m);
+  cw = std::floor(std::max(24.0f, std::min(std::min(s1, s2), 320.0f)));
   ch = std::floor(cw * CARD_H);
   ox = std::floor((W - g.layoutW * cw) / 2);
   oy = std::floor(m * 0.8f * cw);
@@ -870,14 +900,29 @@ std::vector<Box> View::cardBoxes(const Game& g, int p) const {
   std::vector<Box> out(n, s);
   if (n < 2) return out;
   if (pl.fan == Fan::Down) {
-    float up = cw * 0.27f, dn = cw * 0.11f, need = 0;
-    for (int k = 0; k < n - 1; ++k) need += pl.cards[k].up ? up : dn;
-    float avail = h - s.y - ch - cw * 0.08f;
-    float f = (need > avail && need > 0) ? std::max(0.0f, avail) / need : 1.0f;
+    float up = cw * 0.27f, dn = cw * 0.11f;
+    int nUp = 0, nDn = 0;
+    for (int k = 0; k < n - 1; ++k) ++(pl.cards[k].up ? nUp : nDn);
+    // Down to the window's bottom, or to the pile below this one.
+    int below = pileBelow(g, p);
+    float limit = below >= 0 ? slot(g, below).y - cw * 0.1f : (float)h;
+    float avail = std::max(0.0f, limit - s.y - ch - cw * 0.08f);
+    // Too long to fit: close up the face-down cards first (down to a sliver
+    // each), then the face-up ones.
+    if (nUp * up + nDn * dn > avail) {
+      float dnMin = cw * 0.04f;
+      if (nUp * up + nDn * dnMin <= avail) {
+        dn = (avail - nUp * up) / std::max(1, nDn);
+      } else {
+        dn = std::min(dn, dnMin);
+        up = nUp > 0 ? std::max(0.0f, avail - nDn * dn) / nUp : up;
+        if (nUp == 0) dn = avail / std::max(1, nDn);
+      }
+    }
     float y = s.y;
     for (int k = 0; k < n; ++k) {
       out[k].y = y;
-      y += (pl.cards[k].up ? up : dn) * f;
+      y += pl.cards[k].up ? up : dn;
     }
   } else if (pl.fan == Fan::Right) {
     int first = pl.showLimit > 0 ? std::max(0, n - pl.showLimit) : 0;

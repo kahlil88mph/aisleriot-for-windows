@@ -50,7 +50,7 @@ END
 
 // Game > Change Appearance, as in the Windows games: pictures of each card
 // style, card back and background to choose from. The text is set in the program.
-110 DIALOGEX 0, 0, 340, 322
+110 DIALOGEX 0, 0, 340, 340
 STYLE DS_MODALFRAME | DS_CENTER | DS_SHELLFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Change Appearance"
 FONT 9, "MS Shell Dlg", 0, 0, 1
@@ -61,7 +61,13 @@ BEGIN
   CONTROL "", 112, "SysListView32", LVS_ICON | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_AUTOARRANGE | LVS_NOSCROLL | WS_BORDER | WS_TABSTOP, 7, 153, 326, 66
   LTEXT "Background", 116, 7, 225, 200, 9
   CONTROL "", 113, "SysListView32", LVS_ICON | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_AUTOARRANGE | LVS_NOSCROLL | WS_BORDER | WS_TABSTOP, 7, 236, 326, 60
-  PUSHBUTTON "Add Card Pictures...", 117, 7, 302, 90, 14
-  DEFPUSHBUTTON "OK", 1, 229, 302, 50, 14
-  PUSHBUTTON "Cancel", 2, 283, 302, 50, 14
+  LTEXT "Icons:", 118, 7, 304, 34, 9
+  COMBOBOX 119, 42, 302, 110, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+  AUTOCHECKBOX "Show icons in menus", 120, 164, 303, 150, 10, WS_TABSTOP
+  PUSHBUTTON "Add Card Pictures...", 117, 7, 320, 90, 14
+  DEFPUSHBUTTON "OK", 1, 229, 320, 50, 14
+  PUSHBUTTON "Cancel", 2, 283, 320, 50, 14
 END
+
+// The GNOME icon themes' toolbar and menu icons.
+#include "icons.rc"
