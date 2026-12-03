@@ -23,7 +23,7 @@ build_arch() {
     -municode -mwindows -static -s \
     -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0601 -DWINVER=0x0601 \
     src/*.cpp "$out/app.res.o" -o "$out/AisleRiot.exe" \
-    -lgdiplus -lcomctl32 -lshell32 -lole32 -luuid -ladvapi32 -luser32 -lgdi32 -lwinmm
+    -lgdiplus -lcomctl32 -luxtheme -lshell32 -lole32 -luuid -ladvapi32 -luser32 -lgdi32 -lwinmm
   echo "built $out/AisleRiot.exe"
 }
 

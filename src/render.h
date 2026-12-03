@@ -20,9 +20,13 @@ void DrawCardFace(Gdiplus::Graphics& g, const Card& c, float W, float H, int sty
 void DrawCardBack(Gdiplus::Graphics& g, int back, float W, float H, int style = 0);
 void DrawAppIcon(Gdiplus::Graphics& g, int size);
 bool IsImageStyle(const std::wstring& dir);  // folder holds all 52 faces
+bool ImageStyleHasBack(const std::wstring& dir);
+// One card (face up, or its back if !c.up) from a folder of card pictures; false if missing.
+bool DrawImageStyleCard(Gdiplus::Graphics& g, const std::wstring& dir, const Card& c, float W, float H);
 
 constexpr int BACK_COUNT = 4;
 constexpr int FELT_COUNT = 5;
+void DrawFelt(Gdiplus::Graphics& g, int felt, int w, int h);  // the table's background
 
 struct Box {
   float x = 0, y = 0, w = 0, h = 0;

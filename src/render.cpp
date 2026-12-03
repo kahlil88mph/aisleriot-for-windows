@@ -621,6 +621,31 @@ bool IsImageStyle(const std::wstring& dir) {
   return true;
 }
 
+bool ImageStyleHasBack(const std::wstring& dir) { return !findImage(dir, L"back").empty(); }
+
+bool DrawImageStyleCard(Graphics& g, const std::wstring& dir, const Card& c, float W, float H) {
+  Bitmap* b = loadImage(c.up ? findImage(dir, cardFileBase(c.suit, c.rank)) : findImage(dir, L"back"));
+  if (!b) return false;
+  drawImageCard(g, b, W, H);
+  delete b;
+  return true;
+}
+
+void DrawFelt(Graphics& g, int felt, int w, int h) {
+  int f = std::max(0, std::min(FELT_COUNT - 1, felt));
+  g.Clear(FELT_DARK[f]);
+  if (FELT_LIGHT[f].GetValue() == FELT_DARK[f].GetValue()) return;  // flat
+  GraphicsPath ell;
+  ell.AddEllipse(-w * 0.3f, -h * 0.45f, w * 1.6f, h * 1.8f);
+  PathGradientBrush pb(&ell);
+  pb.SetCenterPoint(PointF(w * 0.5f, h * 0.35f));
+  pb.SetCenterColor(FELT_LIGHT[f]);
+  Color sc[1] = {FELT_DARK[f]};
+  INT n = 1;
+  pb.SetSurroundColors(sc, &n);
+  g.FillPath(&pb, &ell);
+}
+
 void DrawCardFace(Graphics& g, const Card& c, float W, float H, int style) {
   const Look L = lookFor(style);
   GraphicsPath o;
@@ -826,23 +851,7 @@ void View::ensureCache() {
     delete bg_;
     bg_ = new Bitmap(std::max(1, w), std::max(1, h), PixelFormat32bppPARGB);
     Graphics g(bg_);
-    int f = std::max(0, std::min(FELT_COUNT - 1, felt));
-    g.Clear(FELT_DARK[f]);
-    if (FELT_LIGHT[f].GetValue() == FELT_DARK[f].GetValue()) {  // flat
-      bgW_ = w;
-      bgH_ = h;
-      bgFelt_ = felt;
-      return;
-    }
-    GraphicsPath ell;
-    ell.AddEllipse(-w * 0.3f, -h * 0.45f, w * 1.6f, h * 1.8f);
-    PathGradientBrush pb(&ell);
-    pb.SetCenterPoint(PointF(w * 0.5f, h * 0.35f));
-    pb.SetCenterColor(FELT_LIGHT[f]);
-    Color sc[1] = {FELT_DARK[f]};
-    INT n = 1;
-    pb.SetSurroundColors(sc, &n);
-    g.FillPath(&pb, &ell);
+    DrawFelt(g, felt, w, h);
     bgW_ = w;
     bgH_ = h;
     bgFelt_ = felt;

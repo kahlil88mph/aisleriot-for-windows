@@ -8,11 +8,14 @@
 #include <shobjidl.h>
 #include <knownfolders.h>
 #include <gdiplus.h>
+#include <uxtheme.h>
+#include <vssym32.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_set>
@@ -33,7 +36,7 @@ namespace {
 // language, Move Cards to Foundations) sit where they fit best.
 enum : int {
   ID_NEW = 100, ID_RESTART, ID_UNDO, ID_REDO, ID_HINT, ID_AUTOPLAY, ID_STATS, ID_EXIT, ID_HELP, ID_ABOUT,
-  ID_ADD_STYLES, ID_SAVE, ID_OPEN, ID_SELECT, ID_FULLSCREEN, ID_TOOLBAR, ID_STATUSBAR, ID_DEAL, ID_CLICKMOVE,
+  ID_ADD_STYLES, ID_APPEARANCE, ID_SAVE, ID_OPEN, ID_SELECT, ID_FULLSCREEN, ID_TOOLBAR, ID_STATUSBAR, ID_DEAL, ID_CLICKMOVE,
   ID_SOUND, ID_HELP_GAME, ID_SHORTCUTS, ID_LEAVE_FULLSCREEN, ID_RECENT0 = 150,
   ID_BACK0 = 200, ID_FELT0 = 220, ID_STYLE0 = 240, ID_GAME0 = 300,
   ID_OPTION0 = 400, ID_LANG0 = 420, ID_LANG_END = 520
@@ -60,12 +63,11 @@ const wchar_t* const CONTROLS =
 
 HINSTANCE hInst;
 HWND hwnd, hStatus, hToolbar;
-HMENU hMenu, hBackMenu, hFeltMenu, hStyleMenu, hOptionsMenu, hLangMenu, hRecentMenu, hControlMenu, hHelpMenu;
+HMENU hMenu, hOptionsMenu, hLangMenu, hRecentMenu, hControlMenu, hHelpMenu;
 bool showToolbar = true, showStatusbar = true, clickToMove = false, soundOn = false, fullscreen = false;
 WINDOWPLACEMENT placeBeforeFullscreen = {};
 int boardY = 0;  // the board's top, below the toolbar
 const wchar_t* const SAVE_EXT = L"aisleriot";  // saved game files: *.aisleriot
-std::vector<std::wstring> imageStyles;  // folders listed in the Card Style menu
 std::wstring styleSetting = L"Standard";  // a built-in style name or a folder path
 std::unique_ptr<Game> game;
 int gameIdx = 0;
@@ -269,8 +271,6 @@ void updateMenu() {
   if (!hMenu) return;
   auto enable = [](int id, bool on) { EnableMenuItem(hMenu, id, MF_BYCOMMAND | (on ? MF_ENABLED : MF_GRAYED)); };
   auto check = [](int id, bool on) { CheckMenuItem(hMenu, id, MF_BYCOMMAND | (on ? MF_CHECKED : MF_UNCHECKED)); };
-  CheckMenuRadioItem(hBackMenu, ID_BACK0, ID_BACK0 + BACK_COUNT - 1, ID_BACK0 + view.back, MF_BYCOMMAND);
-  CheckMenuRadioItem(hFeltMenu, ID_FELT0, ID_FELT0 + FELT_COUNT - 1, ID_FELT0 + view.felt, MF_BYCOMMAND);
   checkLanguageMenu();
   enable(ID_UNDO, canUndo());
   enable(ID_REDO, canRedo());
@@ -903,28 +903,11 @@ bool applyStyle(View& v, const std::wstring& s, std::wstring* setting = nullptr)
   return true;
 }
 
-void rebuildStyleMenu() {
-  while (GetMenuItemCount(hStyleMenu) > 0) DeleteMenu(hStyleMenu, 0, MF_BYPOSITION);
-  for (int k = 0; k < BUILTIN_STYLES; ++k) AppendMenuW(hStyleMenu, MF_STRING, ID_STYLE0 + k, tr(STYLE_LABELS[k]));
-  imageStyles = findImageStyles();
-  if (!imageStyles.empty()) AppendMenuW(hStyleMenu, MF_SEPARATOR, 0, nullptr);
-  int cur = view.style() < STYLE_IMAGES ? view.style() : -1;
-  for (int k = 0; k < (int)imageStyles.size(); ++k) {
-    AppendMenuW(hStyleMenu, MF_STRING, ID_STYLE0 + BUILTIN_STYLES + k, menuLabel(leafName(imageStyles[k])).c_str());
-    if (view.style() == STYLE_IMAGES && _wcsicmp(imageStyles[k].c_str(), styleSetting.c_str()) == 0)
-      cur = BUILTIN_STYLES + k;
-  }
-  AppendMenuW(hStyleMenu, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(hStyleMenu, MF_STRING, ID_ADD_STYLES, tr(L"&Add Card Pictures..."));
-  int last = BUILTIN_STYLES + (int)imageStyles.size() - 1;
-  if (cur >= 0) CheckMenuRadioItem(hStyleMenu, ID_STYLE0, ID_STYLE0 + last, ID_STYLE0 + cur, MF_BYCOMMAND);
-}
-
 const wchar_t* const STYLES_README =
     L"Card pictures for AisleRiot Solitaire\r\n"
     L"=====================================\r\n\r\n"
     L"To add a card style, make a folder here. The folder's name is the style's name in\r\n"
-    L"View > Card Style. Put one picture per card in it, named by rank and suit:\r\n\r\n"
+    L"Game > Change Appearance. Put one picture per card in it, named by rank and suit:\r\n\r\n"
     L"  AC 2C 3C 4C 5C 6C 7C 8C 9C 10C JC QC KC   (clubs)\r\n"
     L"  AD 2D ... KD   (diamonds)\r\n"
     L"  AH 2H ... KH   (hearts)\r\n"
@@ -1041,6 +1024,8 @@ void buildMenu() {
   AppendMenuW(g, MF_STRING, ID_OPEN, tr(L"&Open Saved Game...\tCtrl+Shift+O"));
   AppendMenuW(g, MF_STRING, ID_SAVE, tr(L"Save Game &As...\tCtrl+S"));
   AppendMenuW(g, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(g, MF_STRING, ID_APPEARANCE, tr(L"Change A&ppearance...\tF7"));
+  AppendMenuW(g, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(g, MF_STRING, ID_EXIT, tr(L"&Close\tCtrl+W"));
   AppendMenuW(hMenu, MF_POPUP, (UINT_PTR)g, tr(L"&Game"));
 
@@ -1048,16 +1033,6 @@ void buildMenu() {
   AppendMenuW(v, MF_STRING, ID_FULLSCREEN, tr(L"&Fullscreen\tF11"));
   AppendMenuW(v, MF_STRING, ID_TOOLBAR, tr(L"&Toolbar"));
   AppendMenuW(v, MF_STRING, ID_STATUSBAR, tr(L"&Statusbar"));
-  AppendMenuW(v, MF_SEPARATOR, 0, nullptr);
-  hStyleMenu = CreatePopupMenu();
-  rebuildStyleMenu();
-  AppendMenuW(v, MF_POPUP, (UINT_PTR)hStyleMenu, tr(L"&Card Style"));
-  hBackMenu = CreatePopupMenu();
-  for (int k = 0; k < BACK_COUNT; ++k) AppendMenuW(hBackMenu, MF_STRING, ID_BACK0 + k, tr(BACK_NAMES[k]));
-  AppendMenuW(v, MF_POPUP, (UINT_PTR)hBackMenu, tr(L"Card &Back"));
-  hFeltMenu = CreatePopupMenu();
-  for (int k = 0; k < FELT_COUNT; ++k) AppendMenuW(hFeltMenu, MF_STRING, ID_FELT0 + k, tr(FELT_NAMES[k]));
-  AppendMenuW(v, MF_POPUP, (UINT_PTR)hFeltMenu, tr(L"Back&ground"));
   AppendMenuW(v, MF_SEPARATOR, 0, nullptr);
   hLangMenu = CreatePopupMenu();
   AppendMenuW(hLangMenu, MF_STRING, ID_LANG0, tr(L"&Windows Default"));
@@ -1091,86 +1066,175 @@ void buildMenu() {
 // are drawn here rather than taken from an icon theme.
 enum ToolIcon { TI_NEW, TI_RESTART, TI_SELECT, TI_UNDO, TI_REDO, TI_DEAL, TI_HINT, TI_LEAVE, TI_COUNT };
 
+// A thick arrow along a circular arc around (cx, cy), from angle a0 to a1
+// (degrees, clockwise from 3 o'clock), with its head at a1.
+Gdiplus::GraphicsPath* arcArrow(float cx, float cy, float r, float thick, float a0, float a1, float head) {
+  using namespace Gdiplus;
+  const float pi = 3.14159265f;
+  float dir = a1 > a0 ? 1.0f : -1.0f;
+  float ro = r + thick / 2, ri = r - thick / 2;
+  std::vector<PointF> pts;
+  auto at = [&](float rad, float deg) {
+    float t = deg * pi / 180;
+    return PointF(cx + rad * std::cos(t), cy + rad * std::sin(t));
+  };
+  int steps = 24;
+  for (int k = 0; k <= steps; ++k) pts.push_back(at(ro, a0 + (a1 - a0) * k / steps));
+  float t1 = a1 * pi / 180;
+  PointF tan(-std::sin(t1) * dir, std::cos(t1) * dir);
+  PointF tip = at(r, a1);
+  tip.X += tan.X * head;
+  tip.Y += tan.Y * head;
+  pts.push_back(at(ro + thick * 0.55f, a1));
+  pts.push_back(tip);
+  pts.push_back(at(ri - thick * 0.55f, a1));
+  for (int k = steps; k >= 0; --k) pts.push_back(at(ri, a0 + (a1 - a0) * k / steps));
+  auto* p = new GraphicsPath();
+  p->AddPolygon(pts.data(), (INT)pts.size());
+  return p;
+}
+
+void addRoundRect(Gdiplus::GraphicsPath& p, float x, float y, float w, float h, float r) {
+  p.AddArc(x, y, r * 2, r * 2, 180, 90);
+  p.AddArc(x + w - r * 2, y, r * 2, r * 2, 270, 90);
+  p.AddArc(x + w - r * 2, y + h - r * 2, r * 2, r * 2, 0, 90);
+  p.AddArc(x, y + h - r * 2, r * 2, r * 2, 90, 90);
+  p.CloseFigure();
+}
+
+// The toolbar's icons, in the full-colour style of AisleRiot's icon theme.
 void drawToolIcon(Gdiplus::Graphics& g, int icon, float s) {
   using namespace Gdiplus;
   g.SetSmoothingMode(SmoothingModeAntiAlias);
-  Color ink(255, 60, 64, 72), paper(255, 255, 255, 255), accent(255, 52, 101, 164);
-  float w = std::max(1.5f, s / 12);
-  Pen pen(ink, w), blue(accent, w * 1.2f);
-  pen.SetLineJoin(LineJoinRound);
-  blue.SetStartCap(LineCapRound);
-  blue.SetEndCap(LineCapRound);
-  SolidBrush fill(paper), inkB(ink), accentB(accent);
-  auto card = [&](float x, float y, float cw, float chh) {
-    GraphicsPath p;
-    float r = cw * 0.18f;
-    p.AddArc(x, y, r, r, 180, 90);
-    p.AddArc(x + cw - r, y, r, r, 270, 90);
-    p.AddArc(x + cw - r, y + chh - r, r, r, 0, 90);
-    p.AddArc(x, y + chh - r, r, r, 90, 90);
-    p.CloseFigure();
-    g.FillPath(&fill, &p);
+  g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+  float lw = std::max(1.0f, s / 24);
+  // Fills `p` with a top-to-bottom gradient and outlines it.
+  auto shade = [&](GraphicsPath& p, Color top, Color bottom, Color edge) {
+    RectF b;
+    p.GetBounds(&b);
+    LinearGradientBrush br(RectF(b.X, b.Y - 0.5f, b.Width + 1, b.Height + 1), top, bottom, LinearGradientModeVertical);
+    g.FillPath(&br, &p);
+    Pen pen(edge, lw);
+    pen.SetLineJoin(LineJoinRound);
     g.DrawPath(&pen, &p);
   };
-  auto arrow = [&](bool right) {  // a curved arrow, for undo and redo
-    GraphicsState st = g.Save();
-    if (right) {
-      g.TranslateTransform(s, 0);
-      g.ScaleTransform(-1, 1);
+  // A playing card, face up with a suit sign, or a blue back.
+  auto card = [&](float x, float y, float w, float h, const wchar_t* suit, bool red) {
+    GraphicsPath p;
+    addRoundRect(p, x, y, w, h, w * 0.14f);
+    if (suit) {
+      shade(p, Color(255, 255, 255, 255), Color(255, 222, 224, 220), Color(255, 85, 87, 83));
+      FontFamily ff(L"Arial");
+      Font f(&ff, h * 0.5f, FontStyleBold, UnitPixel);
+      SolidBrush ink(red ? Color(255, 204, 0, 0) : Color(255, 46, 52, 54));
+      StringFormat sf;
+      sf.SetAlignment(StringAlignmentCenter);
+      sf.SetLineAlignment(StringAlignmentCenter);
+      g.DrawString(suit, -1, &f, RectF(x - w, y + h * 0.04f, w * 3, h), &sf, &ink);
+    } else {
+      shade(p, Color(255, 114, 159, 207), Color(255, 32, 74, 135), Color(255, 22, 48, 90));
+      GraphicsPath in;
+      addRoundRect(in, x + w * 0.18f, y + w * 0.18f, w * 0.64f, h - w * 0.36f, w * 0.06f);
+      Pen pen(Color(170, 255, 255, 255), lw);
+      g.DrawPath(&pen, &in);
     }
-    g.DrawArc(&blue, s * 0.28f, s * 0.3f, s * 0.56f, s * 0.48f, 180, 200);
-    PointF tri[] = {{s * 0.1f, s * 0.48f}, {s * 0.46f, s * 0.48f}, {s * 0.28f, s * 0.74f}};
-    g.FillPolygon(&accentB, tri, 3);
+  };
+  // A light sheen over the top half, as on glossy icons.
+  auto gloss = [&](GraphicsPath& p) {
+    RectF b;
+    p.GetBounds(&b);
+    Region rg(&p);
+    GraphicsState st = g.Save();
+    g.SetClip(&rg);
+    LinearGradientBrush br(RectF(b.X, b.Y, b.Width, b.Height * 0.55f + 1), Color(140, 255, 255, 255),
+                           Color(20, 255, 255, 255), LinearGradientModeVertical);
+    g.FillEllipse(&br, b.X - b.Width * 0.2f, b.Y - b.Height * 0.45f, b.Width * 1.4f, b.Height);
     g.Restore(st);
   };
   switch (icon) {
-    case TI_NEW: {
+    case TI_NEW: {  // a fresh page with a star
       GraphicsPath p;
-      PointF pts[] = {{s * 0.22f, s * 0.1f}, {s * 0.6f, s * 0.1f}, {s * 0.8f, s * 0.3f},
-                      {s * 0.8f, s * 0.9f}, {s * 0.22f, s * 0.9f}};
+      float x0 = s * 0.2f, x1 = s * 0.84f, y0 = s * 0.08f, y1 = s * 0.94f, f = s * 0.22f;
+      PointF pts[] = {{x0, y0}, {x1 - f, y0}, {x1, y0 + f}, {x1, y1}, {x0, y1}};
       p.AddPolygon(pts, 5);
-      g.FillPath(&fill, &p);
-      g.DrawPath(&pen, &p);
-      PointF fold[] = {{s * 0.6f, s * 0.1f}, {s * 0.6f, s * 0.3f}, {s * 0.8f, s * 0.3f}};
-      g.DrawLines(&pen, fold, 3);
-      g.FillEllipse(&accentB, s * 0.36f, s * 0.46f, s * 0.3f, s * 0.3f);
+      shade(p, Color(255, 255, 255, 255), Color(255, 224, 226, 222), Color(255, 136, 138, 133));
+      GraphicsPath fold;
+      PointF fp[] = {{x1 - f, y0}, {x1, y0 + f}, {x1 - f, y0 + f}};
+      fold.AddPolygon(fp, 3);
+      shade(fold, Color(255, 238, 238, 236), Color(255, 186, 189, 182), Color(255, 136, 138, 133));
+      Pen line(Color(255, 186, 189, 182), lw);
+      for (int k = 0; k < 4; ++k) g.DrawLine(&line, s * 0.32f, s * (0.5f + 0.1f * k), s * 0.72f, s * (0.5f + 0.1f * k));
+      GraphicsPath star;
+      PointF sp[10];
+      float cx = s * 0.3f, cy = s * 0.26f, ro = s * 0.24f, ri = s * 0.1f;
+      for (int k = 0; k < 10; ++k) {
+        float a = -3.14159265f / 2 + k * 3.14159265f / 5;
+        float rr = k % 2 ? ri : ro;
+        sp[k] = PointF(cx + rr * std::cos(a), cy + rr * std::sin(a));
+      }
+      star.AddPolygon(sp, 10);
+      shade(star, Color(255, 255, 245, 140), Color(255, 237, 212, 0), Color(255, 196, 160, 0));
       break;
     }
-    case TI_RESTART: {
-      g.DrawArc(&blue, s * 0.18f, s * 0.18f, s * 0.64f, s * 0.64f, -60, 300);
-      PointF tri[] = {{s * 0.62f, s * 0.06f}, {s * 0.86f, s * 0.3f}, {s * 0.54f, s * 0.38f}};
-      g.FillPolygon(&accentB, tri, 3);
+    case TI_RESTART: {  // a circular arrow
+      std::unique_ptr<GraphicsPath> p(arcArrow(s * 0.5f, s * 0.53f, s * 0.29f, s * 0.15f, -35, 245, s * 0.2f));
+      shade(*p, Color(255, 211, 215, 207), Color(255, 85, 87, 83), Color(255, 46, 52, 54));
+      gloss(*p);
       break;
     }
-    case TI_SELECT:
-      card(s * 0.1f, s * 0.12f, s * 0.36f, s * 0.36f);
-      card(s * 0.54f, s * 0.12f, s * 0.36f, s * 0.36f);
-      card(s * 0.1f, s * 0.54f, s * 0.36f, s * 0.36f);
-      card(s * 0.54f, s * 0.54f, s * 0.36f, s * 0.36f);
-      g.FillEllipse(&accentB, s * 0.22f, s * 0.24f, s * 0.12f, s * 0.12f);
-      break;
-    case TI_UNDO: arrow(false); break;
-    case TI_REDO: arrow(true); break;
-    case TI_DEAL: {
+    case TI_SELECT: {  // a fan of cards to choose from
       GraphicsState st = g.Save();
-      g.TranslateTransform(s * 0.5f, s * 0.55f);
-      g.RotateTransform(-14);
-      card(-s * 0.36f, -s * 0.36f, s * 0.46f, s * 0.64f);
-      g.RotateTransform(28);
-      card(-s * 0.1f, -s * 0.36f, s * 0.46f, s * 0.64f);
+      g.TranslateTransform(s * 0.5f, s * 0.92f);
+      const wchar_t* suits[] = {L"♣", L"♦", L"♠"};
+      for (int k = 0; k < 3; ++k) {
+        GraphicsState st2 = g.Save();
+        g.RotateTransform(-24.0f + 24.0f * k);
+        card(-s * 0.2f, -s * 0.86f, s * 0.4f, s * 0.56f, suits[k], k == 1);
+        g.Restore(st2);
+      }
       g.Restore(st);
-      g.FillEllipse(&accentB, s * 0.5f, s * 0.42f, s * 0.14f, s * 0.14f);
       break;
     }
-    case TI_HINT: {
-      g.FillEllipse(&accentB, s * 0.1f, s * 0.1f, s * 0.8f, s * 0.8f);
-      g.FillEllipse(&fill, s * 0.44f, s * 0.24f, s * 0.12f, s * 0.12f);
-      g.FillRectangle(&fill, s * 0.44f, s * 0.42f, s * 0.12f, s * 0.32f);
+    case TI_UNDO:
+    case TI_REDO: {  // a curved arrow back (yellow) or forward (green)
+      bool redo = icon == TI_REDO;
+      std::unique_ptr<GraphicsPath> p(redo ? arcArrow(s * 0.44f, s * 0.6f, s * 0.26f, s * 0.17f, 150, 360, s * 0.22f)
+                                           : arcArrow(s * 0.56f, s * 0.6f, s * 0.26f, s * 0.17f, 30, -180, s * 0.22f));
+      if (redo)
+        shade(*p, Color(255, 168, 236, 90), Color(255, 78, 154, 6), Color(255, 44, 94, 2));
+      else
+        shade(*p, Color(255, 252, 233, 79), Color(255, 196, 160, 0), Color(255, 143, 89, 2));
+      gloss(*p);
       break;
     }
-    case TI_LEAVE: {
-      Pen p2(ink, w * 1.3f);
-      float a = s * 0.16f, b = s * 0.4f, c = s * 0.6f, d = s * 0.84f;
+    case TI_DEAL: {  // the stock, with a card dealt off it
+      card(s * 0.08f, s * 0.2f, s * 0.42f, s * 0.6f, nullptr, false);
+      card(s * 0.14f, s * 0.14f, s * 0.42f, s * 0.6f, nullptr, false);
+      GraphicsState st = g.Save();
+      g.TranslateTransform(s * 0.7f, s * 0.52f);
+      g.RotateTransform(14);
+      card(-s * 0.21f, -s * 0.3f, s * 0.42f, s * 0.6f, L"♥", true);
+      g.Restore(st);
+      break;
+    }
+    case TI_HINT: {  // information: a blue disc with an "i"
+      GraphicsPath p;
+      p.AddEllipse(s * 0.06f, s * 0.06f, s * 0.88f, s * 0.88f);
+      shade(p, Color(255, 114, 159, 207), Color(255, 32, 74, 135), Color(255, 22, 48, 90));
+      gloss(p);
+      SolidBrush white(Color(255, 255, 255, 255));
+      g.FillEllipse(&white, s * 0.42f, s * 0.2f, s * 0.16f, s * 0.16f);
+      GraphicsPath stem;
+      addRoundRect(stem, s * 0.425f, s * 0.42f, s * 0.15f, s * 0.38f, s * 0.04f);
+      g.FillPath(&white, &stem);
+      break;
+    }
+    case TI_LEAVE: {  // four arrows pointing in
+      Pen p2(Color(255, 46, 52, 54), std::max(1.5f, s / 10));
+      p2.SetStartCap(LineCapRound);
+      p2.SetEndCap(LineCapRound);
+      p2.SetLineJoin(LineJoinRound);
+      float a = s * 0.14f, b = s * 0.4f, c = s * 0.6f, d = s * 0.86f;
       PointF tl[] = {{b, a}, {b, b}, {a, b}}, tright[] = {{c, a}, {c, b}, {d, b}};
       PointF bl[] = {{a, c}, {b, c}, {b, d}}, br[] = {{d, c}, {c, c}, {c, d}};
       g.DrawLines(&p2, tl, 3);
@@ -1429,6 +1493,225 @@ void selectGame() {
   playGame((int)DialogBoxParamW(hInst, MAKEINTRESOURCEW(IDD_SELECT_GAME), hwnd, selectGameProc, 0));
 }
 
+// ------------------------------------------------------------ Change Appearance
+
+// Game > Change Appearance, as in the Windows 7 games: a picture of each card
+// style, card back and background. The choice applies when OK is pressed.
+enum : int {
+  IDD_APPEARANCE = 110, IDC_STYLE_LIST = 111, IDC_BACK_LIST = 112, IDC_FELT_LIST = 113,
+  IDC_STYLE_LABEL = 114, IDC_BACK_LABEL = 115, IDC_FELT_LABEL = 116, IDC_ADD_PICTURES = 117
+};
+
+std::wstring withoutAmpersand(const wchar_t* s) {
+  std::wstring out;
+  for (; *s; ++s)
+    if (*s != L'&') out += *s;
+  return out;
+}
+
+// A 32-bit picture for an image list, drawn by `draw`.
+HBITMAP makeThumb(int w, int h, const std::function<void(Gdiplus::Graphics&)>& draw) {
+  BITMAPINFO bi = {};
+  bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+  bi.bmiHeader.biWidth = w;
+  bi.bmiHeader.biHeight = -h;
+  bi.bmiHeader.biPlanes = 1;
+  bi.bmiHeader.biBitCount = 32;
+  void* bits = nullptr;
+  HBITMAP dib = CreateDIBSection(nullptr, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+  if (!dib) return nullptr;
+  memset(bits, 0, (size_t)w * h * 4);
+  Gdiplus::Bitmap b(w, h, w * 4, PixelFormat32bppPARGB, (BYTE*)bits);
+  Gdiplus::Graphics g(&b);
+  g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+  g.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
+  g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+  draw(g);
+  return dib;
+}
+
+struct Appearance {
+  std::vector<std::wstring> folders;  // picture styles, after the built-in ones
+  float cw = 40, ch = 56;             // a thumbnail card
+  int style = 0;                      // index: built-in styles, then folders
+};
+Appearance appearance;
+
+int selectedItem(HWND d, int id) { return ListView_GetNextItem(GetDlgItem(d, id), -1, LVNI_SELECTED); }
+
+// The built-in style that draws what a style leaves out (its back, say).
+int drawnStyle(int style) { return style < BUILTIN_STYLES ? style : 0; }
+
+void drawThumbCard(Gdiplus::Graphics& g, int style, const Card& c, float x, float y) {
+  const Appearance& a = appearance;
+  Gdiplus::GraphicsState st = g.Save();
+  g.TranslateTransform(x, y);
+  if (style < BUILTIN_STYLES || !DrawImageStyleCard(g, a.folders[style - BUILTIN_STYLES], c, a.cw, a.ch))
+    DrawCardFace(g, c, a.cw, a.ch, drawnStyle(style));
+  g.Restore(st);
+}
+
+HBITMAP backThumb(int back, int style) {
+  const Appearance& a = appearance;
+  return makeThumb((int)a.cw + 4, (int)a.ch + 4, [&](Gdiplus::Graphics& g) {
+    g.TranslateTransform(2, 2);
+    DrawCardBack(g, back, a.cw, a.ch, drawnStyle(style));
+  });
+}
+
+// The backs follow the chosen style; a picture style with its own back has no choice of back.
+void refreshBacks(HWND d) {
+  int style = selectedItem(d, IDC_STYLE_LIST);
+  if (style < 0) style = appearance.style;
+  HWND list = GetDlgItem(d, IDC_BACK_LIST);
+  HIMAGELIST il = ListView_GetImageList(list, LVSIL_NORMAL);
+  for (int k = 0; k < BACK_COUNT; ++k) {
+    HBITMAP b = backThumb(k, style);
+    ImageList_Replace(il, k, b, nullptr);
+    DeleteObject(b);
+  }
+  bool own = style >= BUILTIN_STYLES && ImageStyleHasBack(appearance.folders[style - BUILTIN_STYLES]);
+  EnableWindow(list, !own);
+  EnableWindow(GetDlgItem(d, IDC_BACK_LABEL), !own);
+  // A disabled list view still looks usable; gray it as other disabled controls are.
+  COLORREF bk = GetSysColor(own ? COLOR_BTNFACE : COLOR_WINDOW);
+  ListView_SetBkColor(list, bk);
+  ListView_SetTextBkColor(list, bk);
+  ListView_SetTextColor(list, GetSysColor(own ? COLOR_GRAYTEXT : COLOR_WINDOWTEXT));
+  InvalidateRect(list, nullptr, TRUE);
+}
+
+void fillList(HWND d, int id, int w, int h, int count, const std::function<HBITMAP(int)>& thumb,
+              const std::function<std::wstring(int)>& label, int selected) {
+  HWND list = GetDlgItem(d, id);
+  SetWindowTheme(list, L"Explorer", nullptr);
+  HIMAGELIST il = ImageList_Create(w, h, ILC_COLOR32, count, 1);
+  for (int k = 0; k < count; ++k) {
+    HBITMAP b = thumb(k);
+    ImageList_Add(il, b, nullptr);
+    DeleteObject(b);
+  }
+  ListView_SetImageList(list, il, LVSIL_NORMAL);
+  ListView_SetIconSpacing(list, w + (int)(appearance.cw * 0.5f), h + (int)(appearance.cw * 0.75f));
+  for (int k = 0; k < count; ++k) {
+    std::wstring text = label(k);
+    LVITEMW it = {};
+    it.mask = LVIF_TEXT | LVIF_IMAGE;
+    it.iItem = k;
+    it.iImage = k;
+    it.pszText = (LPWSTR)text.c_str();
+    ListView_InsertItem(list, &it);
+  }
+  ListView_SetItemState(list, selected, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+  ListView_EnsureVisible(list, selected, FALSE);
+}
+
+INT_PTR CALLBACK appearanceProc(HWND d, UINT msg, WPARAM wp, LPARAM lp) {
+  Appearance& a = appearance;
+  switch (msg) {
+    case WM_INITDIALOG: {
+      SetWindowTextW(d, L"Change Appearance");
+      SetDlgItemTextW(d, IDC_STYLE_LABEL, tr(L"&Card Style"));
+      SetDlgItemTextW(d, IDC_BACK_LABEL, tr(L"Card &Back"));
+      SetDlgItemTextW(d, IDC_FELT_LABEL, tr(L"Back&ground"));
+      SetDlgItemTextW(d, IDC_ADD_PICTURES, tr(L"&Add Card Pictures..."));
+      SetDlgItemTextW(d, IDCANCEL, tr(L"Cancel"));
+      HDC dc = GetDC(d);
+      float scale = GetDeviceCaps(dc, LOGPIXELSX) / 96.0f;
+      ReleaseDC(d, dc);
+      a.cw = std::floor(40 * scale);
+      a.ch = std::floor(a.cw * 1.4f);
+      a.folders = findImageStyles();
+      a.style = view.style() < STYLE_IMAGES ? view.style() : 0;
+      for (int k = 0; k < (int)a.folders.size(); ++k)
+        if (view.style() == STYLE_IMAGES && _wcsicmp(a.folders[k].c_str(), styleSetting.c_str()) == 0)
+          a.style = BUILTIN_STYLES + k;
+
+      // Styles: the ace of spades and king of hearts, fanned.
+      int sw = (int)(a.cw * 1.6f) + 4, sh = (int)a.ch + 6;
+      fillList(
+          d, IDC_STYLE_LIST, sw, sh, BUILTIN_STYLES + (int)a.folders.size(),
+          [&](int k) {
+            return makeThumb(sw, sh, [&](Gdiplus::Graphics& g) {
+              Card ace, king;
+              ace.suit = 3, ace.rank = 1, ace.up = true;
+              king.suit = 2, king.rank = 13, king.up = true;
+              drawThumbCard(g, k, ace, 2, 2);
+              drawThumbCard(g, k, king, 2 + a.cw * 0.6f, 4);
+            });
+          },
+          [&](int k) {
+            return k < BUILTIN_STYLES ? withoutAmpersand(tr(STYLE_LABELS[k])) : leafName(a.folders[k - BUILTIN_STYLES]);
+          },
+          a.style);
+      fillList(
+          d, IDC_BACK_LIST, (int)a.cw + 4, (int)a.ch + 4, BACK_COUNT, [&](int k) { return backThumb(k, a.style); },
+          [](int k) { return withoutAmpersand(tr(BACK_NAMES[k])); }, view.back);
+      int fw = (int)(a.cw * 2.2f), fh = (int)(a.cw * 1.3f);
+      fillList(
+          d, IDC_FELT_LIST, fw, fh, FELT_COUNT,
+          [&](int k) {
+            return makeThumb(fw, fh, [&](Gdiplus::Graphics& g) {
+              DrawFelt(g, k, fw, fh);
+              Gdiplus::Pen edge(Gdiplus::Color(90, 0, 0, 0), 1);
+              g.DrawRectangle(&edge, 0, 0, fw - 1, fh - 1);
+            });
+          },
+          [](int k) { return withoutAmpersand(tr(FELT_NAMES[k])); }, view.felt);
+      refreshBacks(d);
+      SetFocus(GetDlgItem(d, IDC_STYLE_LIST));
+      return FALSE;
+    }
+    case WM_NOTIFY: {
+      auto* nm = (NMLISTVIEW*)lp;
+      if (nm->hdr.idFrom == IDC_STYLE_LIST && nm->hdr.code == LVN_ITEMCHANGED && (nm->uNewState & LVIS_SELECTED))
+        refreshBacks(d);
+      if (nm->hdr.code == NM_DBLCLK && ((NMITEMACTIVATE*)lp)->iItem >= 0) SendMessageW(d, WM_COMMAND, IDOK, 0);
+      return FALSE;
+    }
+    case WM_COMMAND:
+      switch (LOWORD(wp)) {
+        case IDC_ADD_PICTURES:
+          addCardStyles();
+          return TRUE;
+        case IDOK: {
+          int style = selectedItem(d, IDC_STYLE_LIST), back = selectedItem(d, IDC_BACK_LIST),
+              felt = selectedItem(d, IDC_FELT_LIST);
+          if (style >= 0 && style != a.style) {
+            std::wstring want = style < BUILTIN_STYLES ? STYLE_NAMES[style] : a.folders[style - BUILTIN_STYLES];
+            if (applyStyle(view, want, &styleSetting)) {
+              regSetStr(L"CardStyle", styleSetting);
+            } else {
+              taskDialog(APP_NAME, L"These card pictures could not be loaded",
+                         L"Some of the pictures in \"" + want + L"\" are missing or are not PNG, BMP, GIF or JPEG files.",
+                         {});
+              return TRUE;
+            }
+          }
+          if (back >= 0) {
+            view.back = back;
+            regSet(L"", L"CardBack", (DWORD)back);
+          }
+          if (felt >= 0) {
+            view.felt = felt;
+            regSet(L"", L"Background", (DWORD)felt);
+          }
+          EndDialog(d, IDOK);
+          return TRUE;
+        }
+        case IDCANCEL:
+          EndDialog(d, IDCANCEL);
+          return TRUE;
+      }
+      return FALSE;
+  }
+  return FALSE;
+}
+
+void changeAppearance() {
+  if (DialogBoxParamW(hInst, MAKEINTRESOURCEW(IDD_APPEARANCE), hwnd, appearanceProc, 0) == IDOK) invalidate();
+}
+
 // Help > Contents: how the program works, for every game.
 void showContents() {
   std::wstring text = std::to_wstring(gameList().size()) +
@@ -1437,8 +1720,8 @@ void showContents() {
                       L"explains its rules.\n\n" +
                       CONTROLS +
                       L"\n\nGame > Save Game As keeps a game to finish later, in your Saved Games folder; Game > Open "
-                      L"Saved Game opens it again. View > Card Style, Card Back and Background change how the cards "
-                      L"and table look.";
+                      L"Saved Game opens it again. Game > Change Appearance (F7) changes how the cards and table "
+                      L"look.";
   taskDialog(APP_NAME, L"AisleRiot Solitaire", text, {});
 }
 
@@ -1494,6 +1777,27 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_ERASEBKGND:
       return 1;
+    case WM_NOTIFY: {
+      // The toolbar is transparent; paint the band behind it as Windows'
+      // themed toolbars (rebars) are painted, instead of leaving it black.
+      auto* nm = (NMHDR*)lp;
+      if (nm->hwndFrom == hToolbar && nm->code == NM_CUSTOMDRAW) {
+        auto* cd = (NMTBCUSTOMDRAW*)lp;
+        if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) {
+          RECT r;
+          GetClientRect(hToolbar, &r);
+          HTHEME th = IsAppThemed() ? OpenThemeData(hToolbar, L"Rebar") : nullptr;
+          if (th) {
+            DrawThemeBackground(th, cd->nmcd.hdc, RP_BACKGROUND, 0, &r, nullptr);
+            CloseThemeData(th);
+          } else {
+            FillRect(cd->nmcd.hdc, &r, GetSysColorBrush(COLOR_BTNFACE));
+          }
+          return CDRF_DODEFAULT;
+        }
+      }
+      return 0;
+    }
     case WM_PAINT:
       paint();
       return 0;
@@ -1528,22 +1832,10 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         invalidate();
       }
       return 0;
-    case WM_INITMENUPOPUP:
-      if ((HMENU)wp == hStyleMenu) rebuildStyleMenu();  // pick up newly added picture folders
-      return 0;
     case WM_COMMAND: {
       int id = LOWORD(wp);
-      if (id >= ID_STYLE0 && id < ID_STYLE0 + BUILTIN_STYLES + (int)imageStyles.size()) {
-        int k = id - ID_STYLE0;
-        std::wstring want = k < BUILTIN_STYLES ? STYLE_NAMES[k] : imageStyles[k - BUILTIN_STYLES];
-        if (applyStyle(view, want, &styleSetting)) {
-          regSetStr(L"CardStyle", styleSetting);
-          invalidate();
-        } else {
-          taskDialog(APP_NAME, L"These card pictures could not be loaded",
-                     L"Some of the pictures in \"" + want + L"\" are missing or are not PNG, BMP, GIF or JPEG files.",
-                     {});
-        }
+      if (id == ID_APPEARANCE) {
+        changeAppearance();
       } else if (id >= ID_LANG0 && id < ID_LANG0 + 2 + TR_LANGUAGE_COUNT && id < ID_LANG_END) {
         languageSetting = id == ID_LANG0 ? "" : id == ID_LANG0 + 1 ? "en" : TR_LANGUAGES[id - ID_LANG0 - 2].locale;
         regSetStr(L"Language", std::wstring(languageSetting.begin(), languageSetting.end()));
@@ -1570,16 +1862,6 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
       } else if (id >= ID_RECENT0 && id < ID_RECENT0 + MAX_RECENT) {
         playGame(recentGame(id - ID_RECENT0));
-      } else if (id >= ID_BACK0 && id < ID_BACK0 + BACK_COUNT) {
-        view.back = id - ID_BACK0;
-        regSet(L"", L"CardBack", (DWORD)view.back);
-        updateMenu();
-        invalidate();
-      } else if (id >= ID_FELT0 && id < ID_FELT0 + FELT_COUNT) {
-        view.felt = id - ID_FELT0;
-        regSet(L"", L"Background", (DWORD)view.felt);
-        updateMenu();
-        invalidate();
       } else {
         switch (id) {
           case ID_NEW: newGame(); break;
@@ -1850,6 +2132,14 @@ int cliUiTest(const std::vector<std::wstring>& a) {
   GetMenuStringW(hMenu, OPTIONS_MENU_POS, text, 128, MF_BYPOSITION);
   expect(std::wstring(text) == L"Klondike", L"the game's menu is called Klondike");
   expect(present(hControlMenu, ID_DEAL), L"Klondike has Control > Deal");
+  expect(present(hMenu, ID_APPEARANCE), L"Game has Change Appearance");
+  {
+    HMENU viewMenu = GetSubMenu(hMenu, 1);
+    bool submenus = false;
+    for (int k = 0; k < GetMenuItemCount(viewMenu); ++k)
+      if (GetSubMenu(viewMenu, k) && GetSubMenu(viewMenu, k) != hLangMenu) submenus = true;
+    expect(!submenus, L"View has no card style, back or background menus");
+  }
   expect(grayed(ID_RESTART) && grayed(ID_UNDO), L"Restart and Undo grayed before the first move");
   expect(!grayed(ID_OPTION0), L"options enabled before the first move");
   dealCards();
@@ -1940,6 +2230,20 @@ int cliIcons(const std::vector<std::wstring>& a) {
       DrawAppIcon(g, s);
     }
     if (!savePng(bmp, a[2] + L"\\icon_" + std::to_wstring(s) + L".png")) return 4;
+  }
+  // The toolbar's icons in a row, at the sizes used from 96 to 192 dpi.
+  for (int s : {24, 30, 36, 48}) {
+    Gdiplus::Bitmap bmp(s * TI_COUNT + 4 * (TI_COUNT + 1), s + 8, PixelFormat32bppARGB);
+    {
+      Gdiplus::Graphics g(&bmp);
+      g.Clear(Gdiplus::Color(255, 240, 240, 240));
+      for (int k = 0; k < TI_COUNT; ++k) {
+        g.ResetTransform();
+        g.TranslateTransform((float)(4 + k * (s + 4)), 4);
+        drawToolIcon(g, k, (float)s);
+      }
+    }
+    if (!savePng(bmp, a[2] + L"\\toolbar_" + std::to_wstring(s) + L".png")) return 4;
   }
   return 0;
 }
@@ -2129,6 +2433,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
       {FVIRTKEY, 'H', ID_HINT},
       {FVIRTKEY | FCONTROL, 'Y', ID_REDO},
       {FVIRTKEY, VK_F4, ID_STATS},
+      {FVIRTKEY, VK_F7, ID_APPEARANCE},
   };
   HACCEL hAcc = CreateAcceleratorTableW(acc, (int)(sizeof acc / sizeof acc[0]));
   MSG m;

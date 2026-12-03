@@ -47,3 +47,21 @@ BEGIN
   DEFPUSHBUTTON "&Select", 1, 89, 228, 50, 14
   PUSHBUTTON "Cancel", 2, 143, 228, 50, 14
 END
+
+// Game > Change Appearance, as in the Windows games: pictures of each card
+// style, card back and background to choose from. The text is set in the program.
+110 DIALOGEX 0, 0, 340, 322
+STYLE DS_MODALFRAME | DS_CENTER | DS_SHELLFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Change Appearance"
+FONT 9, "MS Shell Dlg", 0, 0, 1
+BEGIN
+  LTEXT "Card Style", 114, 7, 7, 200, 9
+  CONTROL "", 111, "SysListView32", LVS_ICON | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_AUTOARRANGE | WS_BORDER | WS_TABSTOP, 7, 18, 326, 118
+  LTEXT "Card Back", 115, 7, 142, 200, 9
+  CONTROL "", 112, "SysListView32", LVS_ICON | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_AUTOARRANGE | LVS_NOSCROLL | WS_BORDER | WS_TABSTOP, 7, 153, 326, 66
+  LTEXT "Background", 116, 7, 225, 200, 9
+  CONTROL "", 113, "SysListView32", LVS_ICON | LVS_SINGLESEL | LVS_SHOWSELALWAYS | LVS_AUTOARRANGE | LVS_NOSCROLL | WS_BORDER | WS_TABSTOP, 7, 236, 326, 60
+  PUSHBUTTON "Add Card Pictures...", 117, 7, 302, 90, 14
+  DEFPUSHBUTTON "OK", 1, 229, 302, 50, 14
+  PUSHBUTTON "Cancel", 2, 283, 302, 50, 14
+END

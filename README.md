@@ -21,11 +21,13 @@ this port here, not to GNOME.
   *Recently Played*, *Fullscreen*, *Click to Move* and AisleRiot's sounds.
 - **Three built-in card styles:** Standard, Classic (flat, bold colours) and Glass
   (shaded, glossy). All the art is drawn by the program.
-- **GNOME AisleRiot's 26 card themes**, from Adler to XSkat, in *View > Card Style*
+- **GNOME AisleRiot's 26 card themes**, from Adler to XSkat
   ([see them all](docs/aisleriot-card-styles.png)).
-- **Your own card pictures:** use *View > Card Style > Add Card Pictures...* to make a
-  folder of 52 card pictures (PNG, BMP, GIF or JPEG), and it appears in the menu as
-  a style.
+- **Change Appearance** (*Game > Change Appearance...*, **F7**), as in the Windows
+  games: pick a card style, card back and background from pictures of each.
+- **Your own card pictures:** *Add Card Pictures...* in Change Appearance makes a
+  folder for 52 card pictures (PNG, BMP, GIF or JPEG), and it appears there as a
+  style.
 - **81 languages**, using GNOME AisleRiot's translations (see below).
 - Four card backs and five table colours.
 - Undo and redo, hints, auto-move to foundations, and statistics for each game.
@@ -80,23 +82,23 @@ The menus follow GNOME AisleRiot's:
 
 | Menu | Items |
 | --- | --- |
-| Game | New, Restart, Statistics, Select Game..., Recently Played; Open Saved Game..., Save Game As...; Close |
-| View | Fullscreen, Toolbar, Statusbar; Card Style, Card Back, Background; Language |
+| Game | New, Restart, Statistics, Select Game..., Recently Played; Open Saved Game..., Save Game As...; Change Appearance...; Close |
+| View | Fullscreen, Toolbar, Statusbar; Language |
 | Control | Undo Move, Redo Move, Deal, Hint, Move Cards to Foundations; Click to Move, Sound |
 | *(the game's name)* | the game's options |
 | Help | Contents, *(the game's name)*, Keyboard Shortcuts, About |
 
-Open and Save, Card Back, Background, Language and Move Cards to Foundations are
+Open and Save, Change Appearance, Language and Move Cards to Foundations are
 this version's own; the rest are AisleRiot's, as are their shortcuts: **Ctrl+N** new
 game, **Ctrl+O** select game, **Ctrl+Z** and **Ctrl+Shift+Z** undo and redo,
 **Ctrl+D** deal, **Ctrl+H** hint, **F11** fullscreen, **F1** help, **Shift+F1** help
 for this game and **Ctrl+W** close. **F3** moves cards to the foundations,
-**Ctrl+S** saves and **Ctrl+Shift+O** opens a saved game. The Windows games' **F2**,
+**Ctrl+S** saves, **Ctrl+Shift+O** opens a saved game and **F7** changes the appearance. The Windows games' **F2**,
 **H**, **Ctrl+Y** and **F4** work too.
 
 ## Adding card pictures
 
-*View > Card Style > Add Card Pictures...* opens
+*Add Card Pictures...* in *Game > Change Appearance* opens
 `%APPDATA%\AisleRiot\Card Styles`. Make a folder there; the folder's name is
 the style's name. Put one picture per card in it, named by rank and suit:
 
