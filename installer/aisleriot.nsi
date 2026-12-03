@@ -36,7 +36,7 @@ VIAddVersionKey "LegalCopyright" ""
 !define MUI_ICON "..\res\app.ico"
 !define MUI_UNICON "..\res\app.ico"
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEPAGE_TEXT "This will install ${APPNAME}, a collection of 93 solitaire card games, on your computer.$\r$\n$\r$\nIt will be added to the Games folder alongside the games that come with Windows.$\r$\n$\r$\nClick Next to continue."
+!define MUI_WELCOMEPAGE_TEXT "This will install ${APPNAME}, a collection of 93 solitaire card games with 29 card styles, on your computer.$\r$\n$\r$\nIt will be added to the Games folder alongside the games that come with Windows.$\r$\n$\r$\nClick Next to continue."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
 !define MUI_FINISHPAGE_RUN_TEXT "Play ${APPNAME} now"
 
@@ -76,6 +76,13 @@ Section "Install"
     File /oname=${EXE} "..\build\x86\${EXE}"
   ${EndIf}
   WriteUninstaller "$INSTDIR\Uninstall.exe"
+
+  ; GNOME AisleRiot's card themes, as picture styles in Game > Card Style.
+  ; Replaced as a whole, so themes dropped in a later version go away.
+  RMDir /r "$INSTDIR\Card Styles"
+  SetOutPath "$INSTDIR\Card Styles"
+  File /r "..\build\Card Styles\*"
+  SetOutPath "$INSTDIR"
 
   ; Start > All Programs > Games, where the Windows 7 games live.
   CreateDirectory "$SMPROGRAMS\Games"
@@ -122,6 +129,7 @@ Section "Uninstall"
   RMDir "$SMPROGRAMS\Games"  ; only if empty
   Delete "$INSTDIR\${EXE}"
   Delete "$INSTDIR\Uninstall.exe"
+  RMDir /r "$INSTDIR\Card Styles"  ; the player's own styles are in %APPDATA%
   RMDir "$INSTDIR"
 
   DeleteRegKey HKLM "${UNINSTKEY}"

@@ -5,7 +5,7 @@ as a small native Win32 program that looks at home next to the games that come
 with Windows 7.
 
 **This is an unofficial port.** It is a separate rewrite in C++, with its own code
-and card art, and is not affiliated with or endorsed by the GNOME project. GNOME
+and built-in card art, and is not affiliated with or endorsed by the GNOME project. GNOME
 AisleRiot itself does not ship a Windows version. Please report problems with
 this port here, not to GNOME.
 
@@ -18,6 +18,8 @@ this port here, not to GNOME.
   them, such as three-card deals in Klondike and one- or two-suit Spider.
 - **Three built-in card styles:** Standard, Classic (flat, bold colours) and Glass
   (shaded, glossy). All the art is drawn by the program.
+- **GNOME AisleRiot's 26 card themes**, from Adler to XSkat, in *Game > Card Style*
+  ([see them all](docs/aisleriot-card-styles.png)).
 - **Your own card pictures:** use *Game > Card Style > Add Card Pictures...* to make a
   folder of 52 card pictures (PNG, BMP, GIF or JPEG), and it appears in the menu as
   a style.
@@ -37,6 +39,25 @@ this port here, not to GNOME.
 
 Every card in each style: [Standard](docs/cards-standard.png),
 [Classic](docs/cards-classic.png), [Glass](docs/cards-glass.png).
+
+## AisleRiot's card themes
+
+The installer adds GNOME AisleRiot's own card themes as picture styles, in a
+`Card Styles` folder next to `AisleRiot.exe`: Adler, Anglo, Anglo Poker,
+Atlasnye, Atlasnye Skat, Атласные, Clubkarte, Guyenne Classic, L & H, Minimum,
+Minimum Dark, Mittelalter, Neoclassical, Neoclassical 4 Color, Ornamental,
+Paris, Pixelangelo, Pixelangelo Compact, Plastic, Simplistic, Swiss XVII,
+Tango Nuevo, Tarot, Tigullio, Tragy and XSkat.
+
+![A few cards from each of AisleRiot's card themes](docs/aisleriot-card-styles.png)
+
+`tools/make_card_styles.py` makes them from the SVG themes in [`cards`](cards),
+copied from [AisleRiot's source](https://gitlab.gnome.org/GNOME/aisleriot/-/tree/master/cards)
+(commit `51e1d77`). It cuts each card out of the theme the way AisleRiot does, and
+centres cards that are narrower or wider than this port's 5:7 card on a
+transparent background rather than stretching them. Each theme keeps its own
+licence (GPL 3, LGPL 2.1 or 3, or public domain, some with CC-BY scans); see the
+theme's `README` in `cards`, also installed as *About this style.txt* in its folder.
 
 ## Install
 
@@ -87,13 +108,16 @@ To update the translations from a newer AisleRiot, run
 You need [MSYS2](https://www.msys2.org/) with the MinGW toolchains and NSIS:
 
 ```sh
-pacman -S mingw-w64-x86_64-gcc mingw-w64-i686-gcc mingw-w64-x86_64-nsis
-./build.sh            # both builds and the installer
-./build.sh x64        # or just one build: x64, x86, or installer
+pacman -S mingw-w64-x86_64-gcc mingw-w64-i686-gcc mingw-w64-x86_64-nsis \
+  mingw-w64-x86_64-python-gobject mingw-w64-x86_64-python-cairo mingw-w64-x86_64-librsvg
+./build.sh            # both builds, the card styles and the installer
+./build.sh x64        # or just one part: x64, x86, styles, or installer
 ```
 
-The output goes to `build/x64/AisleRiot.exe`, `build/x86/AisleRiot.exe` and
-`build/AisleRiot-Setup-1.2.exe`.
+The output goes to `build/x64/AisleRiot.exe`, `build/x86/AisleRiot.exe`,
+`build/Card Styles` and `build/AisleRiot-Setup-1.2.exe`. The card styles are made
+once and kept; `./build.sh styles` makes them again. They can also be made on
+Linux, with `python-gobject`, `python-cairo` and `librsvg` installed.
 
 The exe also has some command-line tools for testing:
 
@@ -129,5 +153,7 @@ Foundation, either version 3 of the License, or (at your option) any later
 version. See [LICENSE](LICENSE).
 
 The game rules follow GNOME AisleRiot, which is also licensed under the GNU GPL.
+The card themes in [`cards`](cards) are GNOME AisleRiot's, each under the licence
+in its `README` file there.
 AisleRiot is the name of the GNOME project's game; this port uses it to say
 which games it plays.
