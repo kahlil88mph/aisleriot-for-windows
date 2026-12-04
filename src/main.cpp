@@ -1107,7 +1107,7 @@ void addRoundRect(Gdiplus::GraphicsPath& p, float x, float y, float w, float h, 
 }
 
 // The toolbar's icons, in the full-colour style of AisleRiot's icon theme.
-void drawToolIcon(Gdiplus::Graphics& g, int icon, float s) {
+void drawToolIcon(Gdiplus::Graphics& g, int icon, float s, bool dark = false) {
   using namespace Gdiplus;
   g.SetSmoothingMode(SmoothingModeAntiAlias);
   g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
@@ -1234,7 +1234,7 @@ void drawToolIcon(Gdiplus::Graphics& g, int icon, float s) {
       break;
     }
     case TI_LEAVE: {  // four arrows pointing in
-      Pen p2(Color(255, 46, 52, 54), std::max(1.5f, s / 10));
+      Pen p2(dark ? Color(255, 238, 238, 236) : Color(255, 46, 52, 54), std::max(1.5f, s / 10));
       p2.SetStartCap(LineCapRound);
       p2.SetEndCap(LineCapRound);
       p2.SetLineJoin(LineJoinRound);
@@ -1253,11 +1253,31 @@ void drawToolIcon(Gdiplus::Graphics& g, int icon, float s) {
 // ------------------------------------------------------------ icon themes
 
 // The toolbar and menu icons come from one of these themes (View in Change
-// Appearance). The two GNOME themes are AisleRiot's own icons on Linux (see
-// tools/make_icons.py); Windows uses the system's icon font, so it is offered
-// only where Windows has one (10 and later); Painted is drawn here (drawToolIcon).
-enum IconTheme { THEME_GNOME, THEME_ADWAITA, THEME_WINDOWS, THEME_PAINTED, THEME_COUNT };
-const wchar_t* const THEME_NAMES[THEME_COUNT] = {L"GNOME", L"GNOME Adwaita", L"Windows", L"Painted"};
+// Appearance). Adwaita Legacy and Adwaita are AisleRiot's own icons on Linux,
+// Faenza and Papirus two popular Linux icon themes (see tools/make_icons.py);
+// Windows uses the system's icon font, so it is offered only where Windows has
+// one (10 and later); Painted is drawn here (drawToolIcon). The numbers are
+// kept in the registry, so new themes go at the end.
+enum IconTheme { THEME_GNOME, THEME_ADWAITA, THEME_WINDOWS, THEME_PAINTED, THEME_FAENZA, THEME_PAPIRUS, THEME_COUNT };
+const wchar_t* const THEME_NAMES[THEME_COUNT] = {L"Adwaita Legacy", L"Adwaita", L"Windows",
+                                                 L"Painted",        L"Faenza",  L"Papirus"};
+// The order they are offered in.
+const int THEME_ORDER[THEME_COUNT] = {THEME_GNOME, THEME_ADWAITA, THEME_FAENZA, THEME_PAPIRUS, THEME_WINDOWS, THEME_PAINTED};
+// Each theme has a light set, for light toolbars and menus, and a dark one.
+// The sets of pictures in res/icons.rc, in tools/make_icons.py's SETS order.
+enum IconSet { SET_GNOME, SET_ADWAITA, SET_ADWAITA_DARK, SET_FAENZA, SET_FAENZA_DARK, SET_PAPIRUS, SET_PAPIRUS_DARK,
+               SET_COUNT };
+// The set of pictures for `theme`, or -1 if it is drawn here. Adwaita Legacy
+// has no dark set: its shaded colour icons are used on dark toolbars too.
+int iconSet(int theme, bool dark) {
+  switch (theme) {
+    case THEME_GNOME: return SET_GNOME;
+    case THEME_ADWAITA: return dark ? SET_ADWAITA_DARK : SET_ADWAITA;
+    case THEME_FAENZA: return dark ? SET_FAENZA_DARK : SET_FAENZA;
+    case THEME_PAPIRUS: return dark ? SET_PAPIRUS_DARK : SET_PAPIRUS;
+    default: return -1;
+  }
+}
 enum IconId {
   IC_NEW, IC_RESTART, IC_SELECT, IC_UNDO, IC_REDO, IC_DEAL, IC_HINT, IC_LEAVE, IC_FULLSCREEN, IC_CLOSE, IC_OPEN,
   IC_SAVE, IC_HELP, IC_ABOUT, IC_COUNT
@@ -1270,6 +1290,74 @@ const wchar_t WINDOWS_GLYPHS[IC_COUNT] = {0xE710, 0xE72C, 0xE8A9, 0xE7A7, 0xE7A6
 
 int iconTheme = THEME_GNOME;
 bool menuIcons = true;
+
+// ------------------------------------------------------------ dark mode
+
+// Colours (Change Appearance): follow Windows' app mode, or always light or dark.
+enum ColorMode { COLORS_AUTO, COLORS_LIGHT, COLORS_DARK, COLORS_COUNT };
+const wchar_t* const COLOR_NAMES[COLORS_COUNT] = {L"Automatic (as Windows)", L"Light", L"Dark"};
+int colorMode = COLORS_AUTO;
+// Dark: the title bar, toolbar and status bar are dark, with the icon theme's
+// dark set. Dark menus as well where Windows can draw them (10 1809 and later);
+// elsewhere menus stay light, with the light icons.
+bool darkChrome = false, darkMenus = false;
+const COLORREF DARK_BAR = RGB(32, 32, 32), DARK_HOT = RGB(62, 62, 62), DARK_PRESSED = RGB(80, 80, 80),
+               DARK_TEXT = RGB(240, 240, 240), DARK_GRAYED = RGB(128, 128, 128), DARK_LINE = RGB(56, 56, 56);
+
+// Windows 10 and 11's app mode: AppsUseLightTheme is 0 for dark. Light if the
+// value is missing (Windows 8 and earlier, and Windows 10 before 1607).
+bool systemUsesDark() {
+  DWORD v = 1, sz = sizeof v;
+  if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                   L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &v, &sz) != ERROR_SUCCESS)
+    return false;
+  return v == 0;
+}
+
+DWORD windowsBuild() {
+  static DWORD build = [] {
+    using Fn = void(WINAPI*)(DWORD*, DWORD*, DWORD*);
+    auto fn = (Fn)(void*)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetNtVersionNumbers");
+    DWORD major = 0, minor = 0, b = 0;
+    if (fn) fn(&major, &minor, &b);
+    return major >= 10 ? (b & 0xFFFF) : 0;
+  }();
+  return build;
+}
+
+// uxtheme's unnamed functions for dark menus (by ordinal; 10 1809 and later):
+// 135 is AllowDarkModeForApp(BOOL) in 1809 and SetPreferredAppMode(mode) from
+// 1903, 136 FlushMenuThemes.
+bool setDarkMenus(bool dark) {
+  if (windowsBuild() < 17763) return false;
+  HMODULE ux = GetModuleHandleW(L"uxtheme.dll");
+  if (!ux) ux = LoadLibraryW(L"uxtheme.dll");
+  if (!ux) return false;
+  using AppMode = int(WINAPI*)(int);
+  using Flush = void(WINAPI*)();
+  auto appMode = (AppMode)(void*)GetProcAddress(ux, MAKEINTRESOURCEA(135));
+  auto flush = (Flush)(void*)GetProcAddress(ux, MAKEINTRESOURCEA(136));
+  if (!appMode) return false;
+  // 1809: TRUE/FALSE. 1903 on: 2 is ForceDark, 3 ForceLight.
+  appMode(windowsBuild() < 18362 ? (dark ? 1 : 0) : (dark ? 2 : 3));
+  if (flush) flush();
+  return dark;
+}
+
+// The title bar (DWMWA_USE_IMMERSIVE_DARK_MODE: 20, or 19 before 10 20H1).
+void setDarkTitleBar(HWND w, bool dark) {
+  if (windowsBuild() < 17763) return;
+  static auto setAttr = [] {
+    using Fn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+    HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+    return dwm ? (Fn)(void*)GetProcAddress(dwm, "DwmSetWindowAttribute") : nullptr;
+  }();
+  if (!setAttr) return;
+  BOOL on = dark;
+  if (FAILED(setAttr(w, 20, &on, sizeof on))) setAttr(w, 19, &on, sizeof on);
+}
+
+bool wantDark() { return colorMode == COLORS_DARK || (colorMode == COLORS_AUTO && systemUsesDark()); }
 
 int CALLBACK fontFound(const LOGFONTW*, const TEXTMETRICW*, DWORD, LPARAM found) {
   *(bool*)found = true;
@@ -1300,14 +1388,15 @@ const wchar_t* windowsIconFont() {
 
 bool themeAvailable(int theme) { return theme != THEME_WINDOWS || *windowsIconFont(); }
 
-// A GNOME theme's icon at the size nearest above `size` (kept for the program's run).
-Gdiplus::Bitmap* themeBitmap(int theme, int icon, int size) {
-  static Gdiplus::Bitmap* cache[2][IC_COUNT][4] = {};
+// An icon from a set of pictures at the size nearest above `size` (kept for the program's run).
+Gdiplus::Bitmap* themeBitmap(int set, int icon, int size) {
+  static Gdiplus::Bitmap* cache[SET_COUNT][IC_COUNT][4] = {};
+  if (set < 0 || set >= SET_COUNT) return nullptr;
   int z = 0;
   while (z < 3 && ICON_SIZES[z] < size) ++z;
-  Gdiplus::Bitmap*& b = cache[theme][icon][z];
+  Gdiplus::Bitmap*& b = cache[set][icon][z];
   if (!b) {
-    HRSRC r = FindResourceW(hInst, MAKEINTRESOURCEW(2000 + theme * 100 + icon * 4 + z), (LPCWSTR)RT_RCDATA);
+    HRSRC r = FindResourceW(hInst, MAKEINTRESOURCEW(2000 + set * 100 + icon * 4 + z), (LPCWSTR)RT_RCDATA);
     if (!r) return nullptr;
     DWORD n = SizeofResource(hInst, r);
     const void* data = LockResource(LoadResource(hInst, r));
@@ -1329,13 +1418,16 @@ Gdiplus::Bitmap* themeBitmap(int theme, int icon, int size) {
   return b;
 }
 
-// Draws `icon` from `theme` in a size x size square; false if the theme has no such icon.
-bool drawThemeIcon(Gdiplus::Graphics& g, int theme, int icon, int size) {
+// Draws `icon` from `theme` in a size x size square, for a dark background if
+// `dark`; false if the theme has no such icon.
+bool drawThemeIcon(Gdiplus::Graphics& g, int theme, int icon, int size, bool dark = false) {
   using namespace Gdiplus;
   switch (theme) {
     case THEME_GNOME:
-    case THEME_ADWAITA: {
-      Bitmap* b = themeBitmap(theme, icon, size);
+    case THEME_ADWAITA:
+    case THEME_FAENZA:
+    case THEME_PAPIRUS: {
+      Bitmap* b = themeBitmap(iconSet(theme, dark), icon, size);
       if (!b) return false;
       g.SetInterpolationMode(InterpolationModeHighQualityBicubic);
       g.SetPixelOffsetMode(PixelOffsetModeHighQuality);
@@ -1346,7 +1438,7 @@ bool drawThemeIcon(Gdiplus::Graphics& g, int theme, int icon, int size) {
       if (!*windowsIconFont()) return false;
       FontFamily ff(windowsIconFont());
       Font f(&ff, size * 0.75f, FontStyleRegular, UnitPixel);
-      SolidBrush ink(Color(255, 26, 26, 26));
+      SolidBrush ink(dark ? Color(255, 240, 240, 240) : Color(255, 26, 26, 26));
       StringFormat sf;
       sf.SetAlignment(StringAlignmentCenter);
       sf.SetLineAlignment(StringAlignmentCenter);
@@ -1357,13 +1449,14 @@ bool drawThemeIcon(Gdiplus::Graphics& g, int theme, int icon, int size) {
     }
     default:
       if (icon >= TI_COUNT) return false;
-      drawToolIcon(g, icon, (float)size);
+      drawToolIcon(g, icon, (float)size, dark);
       return true;
   }
 }
 
-// A 32-bit premultiplied bitmap of `icon`, for a toolbar or menu; nullptr if the theme has none.
-HBITMAP iconDib(int theme, int icon, int size) {
+// A 32-bit premultiplied bitmap of `icon`, for a toolbar or menu (dark if
+// `dark`); nullptr if the theme has none.
+HBITMAP iconDib(int theme, int icon, int size, bool dark) {
   BITMAPINFO bi = {};
   bi.bmiHeader.biSize = sizeof bi.bmiHeader;
   bi.bmiHeader.biWidth = size;
@@ -1378,7 +1471,7 @@ HBITMAP iconDib(int theme, int icon, int size) {
   {
     Gdiplus::Bitmap b(size, size, size * 4, PixelFormat32bppPARGB, (BYTE*)bits);
     Gdiplus::Graphics g(&b);
-    drawn = drawThemeIcon(g, theme, icon, size);
+    drawn = drawThemeIcon(g, theme, icon, size, dark);
   }
   if (!drawn) {
     DeleteObject(dib);
@@ -1393,18 +1486,19 @@ HBITMAP iconDib(int theme, int icon, int size) {
 HIMAGELIST toolImages(int size, bool disabled = false) {
   HIMAGELIST il = ImageList_Create(size, size, ILC_COLOR32, TI_COUNT, 0);
   for (int k = 0; k < TI_COUNT; ++k) {
-    HBITMAP dib = iconDib(iconTheme, k, size);
-    if (!dib) dib = iconDib(THEME_PAINTED, k, size);
+    HBITMAP dib = iconDib(iconTheme, k, size, darkChrome);
+    if (!dib) dib = iconDib(THEME_PAINTED, k, size, darkChrome);
     DIBSECTION ds;
     if (disabled && dib && GetObjectW(dib, sizeof ds, &ds) == sizeof ds) {
       auto* px = (uint8_t*)ds.dsBm.bmBits;
+      int toward = darkChrome ? 150 : 170;
       for (int i = 0; i < size * size; ++i, px += 4) {
         // The pixels are premultiplied: take the colour's gray, move it
-        // toward a light gray, and draw it at 45% opacity.
+        // toward a middle gray, and draw it at 45% opacity.
         int a = px[3];
         if (a == 0) continue;
         int gray = (px[0] * 11 + px[1] * 59 + px[2] * 30) / 100 * 255 / a;
-        int g2 = (std::min(gray, 255) + 2 * 170) / 3;
+        int g2 = (std::min(gray, 255) + 2 * toward) / 3;
         int na = a * 45 / 100;
         px[0] = px[1] = px[2] = (uint8_t)(g2 * na / 255);
         px[3] = (uint8_t)na;
@@ -1427,17 +1521,19 @@ const struct {
 };
 HBITMAP menuBitmaps[IC_COUNT] = {};
 int menuBitmapsTheme = -1;
+bool menuBitmapsDark = false;
 
 void applyMenuIcons() {
   if (!hMenu) return;
-  if (menuBitmapsTheme != iconTheme) {
+  if (menuBitmapsTheme != iconTheme || menuBitmapsDark != darkMenus) {
     for (HBITMAP& b : menuBitmaps) {
       if (b) DeleteObject(b);
       b = nullptr;
     }
     int size = GetSystemMetrics(SM_CXSMICON);
-    for (int k = 0; k < IC_COUNT; ++k) menuBitmaps[k] = iconDib(iconTheme, k, size);
+    for (int k = 0; k < IC_COUNT; ++k) menuBitmaps[k] = iconDib(iconTheme, k, size, darkMenus);
     menuBitmapsTheme = iconTheme;
+    menuBitmapsDark = darkMenus;
   }
   for (const auto& m : MENU_ICONS) {
     MENUITEMINFOW mi = {};
@@ -1463,12 +1559,175 @@ HIMAGELIST hToolImages = nullptr, hToolImagesOff = nullptr;
 int toolIconSize = 24;
 
 // Shows the toolbar and menus in `theme`, and remembers it.
+void refreshIcons();
 void setIconTheme(int theme, bool inMenus) {
   if (!themeAvailable(theme)) theme = THEME_PAINTED;
   iconTheme = theme;
   menuIcons = inMenus;
   regSet(L"", L"IconTheme", (DWORD)theme);
   regSet(L"", L"MenuIcons", inMenus ? 1 : 0);
+  refreshIcons();
+}
+
+// The status bar, drawn in the dark colours when they are on.
+LRESULT CALLBACK statusProc(HWND h, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+  if (darkChrome && m == WM_ERASEBKGND) return 1;
+  if (darkChrome && m == WM_PAINT) {
+    static HFONT font = [] {
+      NONCLIENTMETRICSW ncm = {};
+      ncm.cbSize = sizeof ncm;
+      SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof ncm, &ncm, 0);
+      return CreateFontIndirectW(&ncm.lfStatusFont);
+    }();
+    PAINTSTRUCT ps;
+    HDC dc = BeginPaint(h, &ps);
+    RECT r;
+    GetClientRect(h, &r);
+    HBRUSH bg = CreateSolidBrush(DARK_BAR), line = CreateSolidBrush(DARK_LINE);
+    FillRect(dc, &r, bg);
+    RECT top = {r.left, r.top, r.right, r.top + 1};
+    FillRect(dc, &top, line);
+    HGDIOBJ oldFont = SelectObject(dc, font);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, DARK_TEXT);
+    int n = (int)SendMessageW(h, SB_GETPARTS, 0, 0);
+    for (int k = 0; k < n; ++k) {
+      RECT pr;
+      SendMessageW(h, SB_GETRECT, k, (LPARAM)&pr);
+      int len = LOWORD(SendMessageW(h, SB_GETTEXTLENGTHW, k, 0));
+      std::wstring t(len + 1, L'\0');
+      SendMessageW(h, SB_GETTEXTW, k, (LPARAM)&t[0]);
+      t.resize(len);
+      RECT tr = pr;
+      tr.left += 6;
+      tr.right -= 4;
+      DrawTextW(dc, t.c_str(), -1, &tr, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+      if (k < n - 1) {
+        RECT sep = {pr.right - 1, pr.top + 3, pr.right, pr.bottom - 3};
+        FillRect(dc, &sep, line);
+      }
+    }
+    SelectObject(dc, oldFont);
+    DeleteObject(bg);
+    DeleteObject(line);
+    EndPaint(h, &ps);
+    return 0;
+  }
+  if (m == WM_NCDESTROY) RemoveWindowSubclass(h, statusProc, 1);
+  return DefSubclassProc(h, m, wp, lp);
+}
+
+// Light or dark, as Change Appearance and Windows' app mode say: the title
+// bar, menus, toolbar and status bar, and the icon set to go with them.
+void applyColors(bool force = false) {
+  bool dark = wantDark();
+  bool menus = setDarkMenus(dark);
+  if (dark == darkChrome && menus == darkMenus && !force) return;
+  darkChrome = dark;
+  darkMenus = menus;
+  if (!hwnd) return;
+  setDarkTitleBar(hwnd, dark);
+  if (hToolbar && windowsBuild() >= 17763) {
+    HWND tips = (HWND)SendMessageW(hToolbar, TB_GETTOOLTIPS, 0, 0);
+    if (tips) SetWindowTheme(tips, dark ? L"DarkMode_Explorer" : nullptr, nullptr);
+  }
+  refreshIcons();
+  if (hStatus) InvalidateRect(hStatus, nullptr, TRUE);
+  // The frame, so the title bar and menu bar are drawn again.
+  SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+  RedrawWindow(hwnd, nullptr, nullptr, RDW_FRAME | RDW_INVALIDATE | RDW_ALLCHILDREN);
+}
+
+void setColorMode(int mode) {
+  colorMode = mode;
+  regSet(L"", L"Colors", (DWORD)mode);
+  applyColors();
+}
+
+// The menu bar in dark colours, through the undocumented messages Windows
+// sends to let a program draw it (as Windows' own dark programs do).
+const UINT WM_UAHDRAWMENU = 0x0091, WM_UAHDRAWMENUITEM = 0x0092;
+struct UahMenu {
+  HMENU menu;
+  HDC dc;
+  DWORD flags;
+};
+struct UahMenuItem {
+  int position;
+  DWORD metrics[8];
+  DWORD popupMetrics[5];
+};
+struct UahDrawMenuItem {
+  DRAWITEMSTRUCT dis;
+  UahMenu um;
+  UahMenuItem umi;
+};
+
+bool darkMenuBarMessage(HWND h, UINT msg, WPARAM wp, LPARAM lp, LRESULT& result) {
+  if (!darkMenus) return false;
+  switch (msg) {
+    case WM_UAHDRAWMENU: {
+      auto* um = (UahMenu*)lp;
+      MENUBARINFO mbi = {};
+      mbi.cbSize = sizeof mbi;
+      if (!GetMenuBarInfo(h, OBJID_MENU, 0, &mbi)) return false;
+      RECT wr;
+      GetWindowRect(h, &wr);
+      RECT r = mbi.rcBar;
+      OffsetRect(&r, -wr.left, -wr.top);
+      HBRUSH bg = CreateSolidBrush(DARK_BAR);
+      FillRect(um->dc, &r, bg);
+      DeleteObject(bg);
+      result = TRUE;
+      return true;
+    }
+    case WM_UAHDRAWMENUITEM: {
+      auto* di = (UahDrawMenuItem*)lp;
+      wchar_t text[256] = L"";
+      MENUITEMINFOW mii = {};
+      mii.cbSize = sizeof mii;
+      mii.fMask = MIIM_STRING;
+      mii.dwTypeData = text;
+      mii.cch = 255;
+      GetMenuItemInfoW(di->um.menu, di->umi.position, TRUE, &mii);
+      UINT state = di->dis.itemState;
+      COLORREF fill = (state & ODS_SELECTED) ? DARK_PRESSED : (state & ODS_HOTLIGHT) ? DARK_HOT : DARK_BAR;
+      HBRUSH bg = CreateSolidBrush(fill);
+      FillRect(di->um.dc, &di->dis.rcItem, bg);
+      DeleteObject(bg);
+      SetBkMode(di->um.dc, TRANSPARENT);
+      SetTextColor(di->um.dc, (state & (ODS_INACTIVE | ODS_GRAYED | ODS_DISABLED)) ? DARK_GRAYED : DARK_TEXT);
+      UINT fmt = DT_CENTER | DT_SINGLELINE | DT_VCENTER | ((state & ODS_NOACCEL) ? DT_HIDEPREFIX : 0);
+      DrawTextW(di->um.dc, text, -1, &di->dis.rcItem, fmt);
+      result = TRUE;
+      return true;
+    }
+    case WM_NCPAINT:
+    case WM_NCACTIVATE: {
+      // Windows draws a light line under the menu bar; cover it.
+      result = DefWindowProcW(h, msg, wp, lp);
+      MENUBARINFO mbi = {};
+      mbi.cbSize = sizeof mbi;
+      if (!GetMenu(h) || !GetMenuBarInfo(h, OBJID_MENU, 0, &mbi)) return true;
+      RECT cr, wr;
+      GetClientRect(h, &cr);
+      MapWindowPoints(h, nullptr, (POINT*)&cr, 2);
+      GetWindowRect(h, &wr);
+      OffsetRect(&cr, -wr.left, -wr.top);
+      RECT lineR = {cr.left, cr.top - 1, cr.right, cr.top};
+      HDC dc = GetWindowDC(h);
+      HBRUSH bg = CreateSolidBrush(DARK_BAR);
+      FillRect(dc, &lineR, bg);
+      DeleteObject(bg);
+      ReleaseDC(h, dc);
+      return true;
+    }
+  }
+  return false;
+}
+
+// The toolbar's and menus' icons again, after the theme or colours change.
+void refreshIcons() {
   if (hToolbar) {
     HIMAGELIST old = hToolImages, oldOff = hToolImagesOff;
     hToolImages = toolImages(toolIconSize);
@@ -1703,7 +1962,7 @@ void selectGame() {
 enum : int {
   IDD_APPEARANCE = 110, IDC_STYLE_LIST = 111, IDC_BACK_LIST = 112, IDC_FELT_LIST = 113,
   IDC_STYLE_LABEL = 114, IDC_BACK_LABEL = 115, IDC_FELT_LABEL = 116, IDC_ADD_PICTURES = 117,
-  IDC_ICONS_LABEL = 118, IDC_ICON_THEME = 119, IDC_MENU_ICONS = 120
+  IDC_ICONS_LABEL = 118, IDC_ICON_THEME = 119, IDC_MENU_ICONS = 120, IDC_COLORS_LABEL = 121, IDC_COLORS = 122
 };
 
 std::wstring withoutAmpersand(const wchar_t* s) {
@@ -1866,12 +2125,16 @@ INT_PTR CALLBACK appearanceProc(HWND d, UINT msg, WPARAM wp, LPARAM lp) {
       SetDlgItemTextW(d, IDC_ICONS_LABEL, L"&Icons:");
       SetDlgItemTextW(d, IDC_MENU_ICONS, L"Show icons in &menus");
       HWND combo = GetDlgItem(d, IDC_ICON_THEME);
-      for (int k = 0; k < THEME_COUNT; ++k) {
+      for (int k : THEME_ORDER) {
         if (!themeAvailable(k)) continue;
         int at = (int)SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)THEME_NAMES[k]);
         SendMessageW(combo, CB_SETITEMDATA, at, k);
         if (k == iconTheme) SendMessageW(combo, CB_SETCURSEL, at, 0);
       }
+      SetDlgItemTextW(d, IDC_COLORS_LABEL, L"&Colours:");
+      HWND colors = GetDlgItem(d, IDC_COLORS);
+      for (int k = 0; k < COLORS_COUNT; ++k) SendMessageW(colors, CB_ADDSTRING, 0, (LPARAM)COLOR_NAMES[k]);
+      SendMessageW(colors, CB_SETCURSEL, colorMode, 0);
       CheckDlgButton(d, IDC_MENU_ICONS, menuIcons ? BST_CHECKED : BST_UNCHECKED);
       SetFocus(GetDlgItem(d, IDC_STYLE_LIST));
       return FALSE;
@@ -1915,6 +2178,8 @@ INT_PTR CALLBACK appearanceProc(HWND d, UINT msg, WPARAM wp, LPARAM lp) {
           int theme = at < 0 ? iconTheme : (int)SendMessageW(combo, CB_GETITEMDATA, at, 0);
           bool inMenus = IsDlgButtonChecked(d, IDC_MENU_ICONS) == BST_CHECKED;
           if (theme != iconTheme || inMenus != menuIcons) setIconTheme(theme, inMenus);
+          int colors = (int)SendDlgItemMessageW(d, IDC_COLORS, CB_GETCURSEL, 0, 0);
+          if (colors >= 0 && colors != colorMode) setColorMode(colors);
           EndDialog(d, IDOK);
           return TRUE;
         }
@@ -1976,14 +2241,22 @@ void setOption(bool& flag, const wchar_t* name, bool on) {
 }
 
 LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+  LRESULT handled;
+  if (darkMenuBarMessage(h, msg, wp, lp, handled)) return handled;
   switch (msg) {
     case WM_CREATE:
       hwnd = h;
       hStatus = CreateWindowExW(0, STATUSCLASSNAMEW, nullptr, WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP, 0, 0, 0, 0, h,
                                 (HMENU)1, hInst, nullptr);
+      SetWindowSubclass(hStatus, statusProc, 1, 0);
       createToolbar();
+      applyColors(true);
       SetTimer(h, TIMER_CLOCK, 1000, nullptr);
       return 0;
+    case WM_SETTINGCHANGE:
+      // Windows' light or dark app mode changed.
+      if (lp && lstrcmpiW((LPCWSTR)lp, L"ImmersiveColorSet") == 0 && colorMode == COLORS_AUTO) applyColors();
+      break;
     case WM_SIZE:
       layoutStatus(LOWORD(lp), HIWORD(lp));
       invalidate();
@@ -2005,6 +2278,12 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (cd->nmcd.dwDrawStage == CDDS_PREPAINT) {
           RECT r;
           GetClientRect(hToolbar, &r);
+          if (darkChrome) {
+            HBRUSH bg = CreateSolidBrush(DARK_BAR);
+            FillRect(cd->nmcd.hdc, &r, bg);
+            DeleteObject(bg);
+            return CDRF_NOTIFYITEMDRAW;
+          }
           HTHEME th = IsAppThemed() ? OpenThemeData(hToolbar, L"Rebar") : nullptr;
           if (th) {
             DrawThemeBackground(th, cd->nmcd.hdc, RP_BACKGROUND, 0, &r, nullptr);
@@ -2013,6 +2292,16 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             FillRect(cd->nmcd.hdc, &r, GetSysColorBrush(COLOR_BTNFACE));
           }
           return CDRF_DODEFAULT;
+        }
+        if (cd->nmcd.dwDrawStage == CDDS_ITEMPREPAINT && darkChrome) {
+          // The light toolbar's highlight would glare on the dark one.
+          UINT st = cd->nmcd.uItemState;
+          if (st & (CDIS_HOT | CDIS_SELECTED | CDIS_CHECKED)) {
+            HBRUSH bg = CreateSolidBrush((st & CDIS_SELECTED) ? DARK_PRESSED : DARK_HOT);
+            FillRect(cd->nmcd.hdc, &cd->nmcd.rc, bg);
+            DeleteObject(bg);
+          }
+          return TBCDRF_NOBACKGROUND | TBCDRF_NOEDGES | TBCDRF_NOETCHEDEFFECT;
         }
       }
       return 0;
@@ -2427,6 +2716,41 @@ int cliUiTest(const std::vector<std::wstring>& a) {
     }
   clickToMove = false;
   out += L"      " + std::to_wstring(tried) + L" deals tried\n";
+
+  // Every icon of every theme, light and dark, at every size.
+  {
+    int drawn = 0, wanted = 0;
+    for (int t = 0; t < THEME_COUNT; ++t) {
+      if (!themeAvailable(t)) continue;
+      for (bool dark : {false, true})
+        for (int k = 0; k < (t == THEME_PAINTED ? (int)TI_COUNT : (int)IC_COUNT); ++k)
+          for (int size : ICON_SIZES) {
+            ++wanted;
+            Gdiplus::Bitmap b(size, size, PixelFormat32bppPARGB);
+            Gdiplus::Graphics g(&b);
+            if (drawThemeIcon(g, t, k, size, dark)) ++drawn;
+          }
+    }
+    expect(drawn == wanted, L"every theme draws all its icons, light and dark (" + std::to_wstring(drawn) + L" of " +
+                                std::to_wstring(wanted) + L")");
+    bool distinct = true;
+    for (int t : {THEME_ADWAITA, THEME_FAENZA, THEME_PAPIRUS}) distinct &= iconSet(t, true) != iconSet(t, false);
+    expect(distinct && iconSet(THEME_GNOME, true) == SET_GNOME,
+           L"Adwaita, Faenza and Papirus have dark sets; Adwaita Legacy uses its colour icons");
+  }
+  // Light or dark: the setting, else Windows' AppsUseLightTheme (0 is dark).
+  {
+    int saved = colorMode;
+    colorMode = COLORS_LIGHT;
+    bool light = !wantDark();
+    colorMode = COLORS_DARK;
+    bool dark = wantDark();
+    colorMode = COLORS_AUTO;
+    bool autoOk = wantDark() == systemUsesDark();
+    colorMode = saved;
+    expect(light && dark && autoOk, std::wstring(L"Light, Dark and Automatic colours (Windows is now in ") +
+                                        (systemUsesDark() ? L"dark" : L"light") + L" mode)");
+  }
   expect(tried > 20 && clickOk == tried, L"Click to Move plays the hinted move (" + std::to_wstring(clickOk) + L")");
   expect(deselectOk == tried, L"clicking the selected card deselects it (" + std::to_wstring(deselectOk) + L")");
   expect(dragOk == tried, L"dragging plays the hinted move (" + std::to_wstring(dragOk) + L")");
@@ -2450,21 +2774,24 @@ int cliIcons(const std::vector<std::wstring>& a) {
     }
     if (!savePng(bmp, a[2] + L"\\icon_" + std::to_wstring(s) + L".png")) return 4;
   }
-  // Each theme's icons in a row (the toolbar's first), at the sizes used from 96 to 192 dpi.
-  for (int s : {16, 24, 36, 48}) {
-    Gdiplus::Bitmap bmp(s * IC_COUNT + 4 * (IC_COUNT + 1), (s + 4) * THEME_COUNT + 4, PixelFormat32bppARGB);
-    {
-      Gdiplus::Graphics g(&bmp);
-      g.Clear(Gdiplus::Color(255, 240, 240, 240));
-      for (int t = 0; t < THEME_COUNT; ++t)
-        for (int k = 0; k < IC_COUNT; ++k) {
-          g.ResetTransform();
-          g.TranslateTransform((float)(4 + k * (s + 4)), (float)(4 + t * (s + 4)));
-          drawThemeIcon(g, t, k, s);
-        }
+  // Each theme's icons in a row (the toolbar's first), at the sizes used from
+  // 96 to 192 dpi: the light sets on a light toolbar, the dark ones on a dark one.
+  for (bool dark : {false, true})
+    for (int s : {16, 24, 36, 48}) {
+      Gdiplus::Bitmap bmp(s * IC_COUNT + 4 * (IC_COUNT + 1), (s + 4) * THEME_COUNT + 4, PixelFormat32bppARGB);
+      {
+        Gdiplus::Graphics g(&bmp);
+        g.Clear(dark ? Gdiplus::Color(255, 32, 32, 32) : Gdiplus::Color(255, 240, 240, 240));
+        for (int t = 0; t < THEME_COUNT; ++t)
+          for (int k = 0; k < IC_COUNT; ++k) {
+            g.ResetTransform();
+            g.TranslateTransform((float)(4 + k * (s + 4)), (float)(4 + t * (s + 4)));
+            drawThemeIcon(g, THEME_ORDER[t], k, s, dark);
+          }
+      }
+      std::wstring name = dark ? L"\\icons_dark_" : L"\\icons_";
+      if (!savePng(bmp, a[2] + name + std::to_wstring(s) + L".png")) return 4;
     }
-    if (!savePng(bmp, a[2] + L"\\icons_" + std::to_wstring(s) + L".png")) return 4;
-  }
   return 0;
 }
 
@@ -2648,6 +2975,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
   clickToMove = regGet(L"", L"ClickToMove", 0) != 0;
   soundOn = regGet(L"", L"Sound", 0) != 0;
   iconTheme = (int)std::min<DWORD>(regGet(L"", L"IconTheme", THEME_GNOME), THEME_COUNT - 1);
+  colorMode = (int)std::min<DWORD>(regGet(L"", L"Colors", COLORS_AUTO), COLORS_COUNT - 1);
+  darkChrome = wantDark();
+  darkMenus = setDarkMenus(darkChrome);
   if (!themeAvailable(iconTheme)) iconTheme = THEME_PAINTED;
   menuIcons = regGet(L"", L"MenuIcons", 1) != 0;
   std::wstring style = regGetStr(L"CardStyle");

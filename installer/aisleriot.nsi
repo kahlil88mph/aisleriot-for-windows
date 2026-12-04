@@ -84,6 +84,14 @@ Section "Install"
   File /r "..\build\Card Styles\*"
   SetOutPath "$INSTDIR"
 
+  ; The icon themes built into the exe: where they come from and their licences.
+  RMDir /r "$INSTDIR\Icon Licences"
+  SetOutPath "$INSTDIR\Icon Licences"
+  File /oname=README.txt "..\res\icons\README.md"
+  File "..\res\icons\licenses\*.txt"
+  File /oname=GPL-3.txt "..\LICENSE"
+  SetOutPath "$INSTDIR"
+
   ; Start > All Programs > Games, where the Windows 7 games live.
   CreateDirectory "$SMPROGRAMS\Games"
   CreateShortCut "$SMPROGRAMS\Games\${APPNAME}.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0 \
@@ -130,6 +138,7 @@ Section "Uninstall"
   Delete "$INSTDIR\${EXE}"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir /r "$INSTDIR\Card Styles"  ; the player's own styles are in %APPDATA%
+  RMDir /r "$INSTDIR\Icon Licences"
   RMDir "$INSTDIR"
 
   DeleteRegKey HKLM "${UNINSTKEY}"

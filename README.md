@@ -25,11 +25,20 @@ this port here, not to GNOME.
   ([see them all](docs/aisleriot-card-styles.png)).
 - **Change Appearance** (*Game > Change Appearance...*, **F7**), as in the Windows
   games: pick a card style, card back and background from pictures of each, and
-  the icons for the toolbar and menus.
-- **Four icon themes:** GNOME (AisleRiot's own icons on Linux: GNOME's full-colour
-  icons and AisleRiot's cards-deal icon), GNOME Adwaita (GNOME's current
-  monochrome icons), Windows (Windows 10 and 11's own icon font) and Painted
-  (drawn by the program). Menus can show them too.
+  the icons and colours for the toolbar and menus.
+- **Six icon themes:** Adwaita Legacy (AisleRiot's own icons on Linux: GNOME's
+  full-colour icons and AisleRiot's cards-deal icon), Adwaita (GNOME's current
+  monochrome icons), Faenza, Papirus, Windows (Windows 10 and 11's own icon
+  font) and Painted (drawn by the program). Menus can show them too.
+- **Light and dark:** with *Colours* set to *Automatic* the title bar, menus,
+  toolbar and status bar follow Windows 10 and 11's app mode (*Settings >
+  Personalisation > Colours*), changing as soon as Windows does, and each icon
+  theme switches to its dark set: Papirus-Dark, Faenza-Dark, Adwaita's light
+  ink. Adwaita Legacy has no dark set, so its full-colour icons are used on both.
+  *Light* and *Dark* fix the choice. Menus turn dark on Windows 10 1809 and later;
+  before that, and on Windows 7 and 8, *Automatic* is always light.
+
+  ![The Game menu in dark mode with the Faenza icons](docs/dark-mode-faenza.png)
 - **Cards sized to fill the window.** Long columns close up to fit, face-down
   cards first, instead of the cards being made small to leave room for them.
 - **Your own card pictures:** *Add Card Pictures...* in Change Appearance makes a
@@ -149,13 +158,18 @@ The output goes to `build/x64/AisleRiot.exe`, `build/x86/AisleRiot.exe`,
 once and kept; `./build.sh styles` makes them again. They can also be made on
 Linux, with `python-gobject`, `python-cairo` and `librsvg` installed.
 
-The GNOME icons are kept in `res/icons` (see its README for their licences).
-`tools/make_icons.py` collects them again from GNOME's icon themes and AisleRiot's
-source; in MSYS2 the themes are `mingw-w64-ucrt-x86_64-adwaita-icon-theme` and
-`mingw-w64-ucrt-x86_64-adwaita-icon-theme-legacy`:
+The icon themes' icons are kept in `res/icons` (see its README for their
+licences, and `RESOLVED.md` for which file each icon came from).
+`tools/make_icons.py` collects them again from the themes and AisleRiot's
+source. In MSYS2 the GNOME themes are `mingw-w64-ucrt-x86_64-adwaita-icon-theme`
+and `mingw-w64-ucrt-x86_64-adwaita-icon-theme-legacy`; Faenza is Debian's
+`faenza-icon-theme_1.3.1-5_all.deb` (unpacked), and Papirus a checkout of
+[papirus-icon-theme](https://github.com/PapirusDevelopmentTeam/papirus-icon-theme)
+(tag `20260801`):
 
 ```sh
-/c/msys64/mingw64/bin/python3 tools/make_icons.py /c/msys64/ucrt64/share/icons PATH/TO/aisleriot
+/c/msys64/mingw64/bin/python3 tools/make_icons.py PATH/TO/aisleriot /c/msys64/ucrt64/share/icons \
+    PATH/TO/faenza/usr/share/icons PATH/TO/papirus-icon-theme
 ```
 
 The exe also has some command-line tools for testing:
@@ -165,9 +179,9 @@ The exe also has some command-line tools for testing:
 | `--selftest OUT.txt [DEALS]` | Plays every game and option with a simple automatic player and checks the rules hold |
 | `--savetest DIR` | Saves and reopens a game of every kind through the saved-game file code |
 | `--menus LOCALE OUT.txt` | Writes out the menus as built in a language, to check translations |
-| `--uitest OUT.txt` | Checks the menus' rules and plays moves through the mouse code, with Click to Move and by dragging |
+| `--uitest OUT.txt` | Checks the menus' rules, that every icon theme draws all its icons light and dark, the light/dark choice, and plays moves through the mouse code, with Click to Move and by dragging |
 | `--fittest OUT.txt` | Plays every game at three window sizes and reports the card size and how far its columns close up |
-| `--icons DIR` | Saves the program's icon at each size, and every icon theme's toolbar and menu icons |
+| `--icons DIR` | Saves the program's icon at each size, and every icon theme's toolbar and menu icons, light and dark |
 | `--render GAME SEED OUT.png [W H [STEPS [STYLE [BACK [FELT]]]]]` | Saves a picture of a deal |
 | `--cards STYLE OUT.png [CARDW]` | Saves a sheet of every card in a style |
 
