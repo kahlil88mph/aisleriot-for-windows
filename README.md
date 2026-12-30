@@ -36,7 +36,7 @@ Every card in each style: [Standard](docs/cards-standard.png),
 
 ## Install
 
-Download `AisleRiot-Setup-1.1.exe` from the
+Download `AisleRiot-Setup-1.0.1.exe` from the
 [Releases](../../releases) page and run it. It installs the 64-bit or 32-bit
 build to match your Windows, and upgrades an earlier version in place, keeping
 your statistics and settings.
@@ -77,7 +77,7 @@ pacman -S mingw-w64-x86_64-gcc mingw-w64-i686-gcc mingw-w64-x86_64-nsis
 ```
 
 The output goes to `build/x64/AisleRiot.exe`, `build/x86/AisleRiot.exe` and
-`build/AisleRiot-Setup-1.1.exe`.
+`build/AisleRiot-Setup-1.0.1.exe`.
 
 The exe also has some command-line tools for testing:
 

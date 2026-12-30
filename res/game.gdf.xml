@@ -11,7 +11,7 @@
       <Genre>Card</Genre>
     </Genres>
     <Version>
-      <VersionNumber versionNumber="1.0.0.0"/>
+      <VersionNumber versionNumber="1.0.1.0"/>
     </Version>
     <WindowsSystemPerformanceRating minimum="1.0" recommended="1.0"/>
     <GameExecutables>

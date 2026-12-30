@@ -15,16 +15,16 @@ ManifestSupportedOS all
 !include "WinVer.nsh"
 
 !define APPNAME "AisleRiot Solitaire"
-!define VERSION "1.1.0.0"
+!define VERSION "1.0.1.0"
 !define EXE "AisleRiot.exe"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\AisleRiot Solitaire"
 !define SETTINGSKEY "Software\AisleRiot for Windows"
 
 Name "${APPNAME}"
-OutFile "..\build\AisleRiot-Setup-1.1.exe"
+OutFile "..\build\AisleRiot-Setup-1.0.1.exe"
 InstallDir "$PROGRAMFILES\${APPNAME}"
 InstallDirRegKey HKLM "${UNINSTKEY}" "InstallLocation"
-BrandingText "${APPNAME} 1.1"
+BrandingText "${APPNAME} 1.0.1"
 
 VIProductVersion "${VERSION}"
 VIAddVersionKey "ProductName" "${APPNAME}"
@@ -88,7 +88,7 @@ Section "Install"
 
   ; Programs and Features.
   WriteRegStr HKLM "${UNINSTKEY}" "DisplayName" "${APPNAME}"
-  WriteRegStr HKLM "${UNINSTKEY}" "DisplayVersion" "1.1"
+  WriteRegStr HKLM "${UNINSTKEY}" "DisplayVersion" "1.0.1"
   WriteRegStr HKLM "${UNINSTKEY}" "DisplayIcon" "$INSTDIR\${EXE},0"
   WriteRegStr HKLM "${UNINSTKEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKLM "${UNINSTKEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'

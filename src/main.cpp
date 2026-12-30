@@ -820,7 +820,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             break;
           case ID_ABOUT:
             taskDialog(APP_NAME, L"AisleRiot Solitaire for Windows",
-                       L"Version 1.1\n\nA native Windows collection of patience games, based on the games in "
+                       L"Version 1.0.1\n\nA native Windows collection of patience games, based on the games in "
                        L"GNOME AisleRiot.\n\n" +
                            std::to_wstring(gameList().size()) +
                            L" games included.\n\nFree software under the GNU General Public License, version 3 "
