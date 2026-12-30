@@ -82,7 +82,7 @@ theme's `README` in `cards`, also installed as *About this style.txt* in its fol
 
 ## Install
 
-Download `AisleRiot-Setup-1.2.exe` from the
+Download `AisleRiot-Setup-1.0.2.exe` from the
 [Releases](../../releases) page and run it. It installs the 64-bit or 32-bit
 build to match your Windows, and upgrades an earlier version in place, keeping
 your statistics and settings.
@@ -154,7 +154,7 @@ pacman -S mingw-w64-x86_64-gcc mingw-w64-i686-gcc mingw-w64-x86_64-nsis \
 ```
 
 The output goes to `build/x64/AisleRiot.exe`, `build/x86/AisleRiot.exe`,
-`build/Card Styles` and `build/AisleRiot-Setup-1.2.exe`. The card styles are made
+`build/Card Styles` and `build/AisleRiot-Setup-1.0.2.exe`. The card styles are made
 once and kept; `./build.sh styles` makes them again. They can also be made on
 Linux, with `python-gobject`, `python-cairo` and `librsvg` installed.
 

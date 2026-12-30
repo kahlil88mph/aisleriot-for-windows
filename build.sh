@@ -45,5 +45,5 @@ esac
 if [ "$what" = all ] || [ "$what" = installer ]; then
   [ -d "build/Card Styles" ] || build_styles
   /c/msys64/mingw64/bin/makensis -V2 installer/aisleriot.nsi
-  echo "built build/AisleRiot-Setup-1.2.exe"
+  echo "built build/AisleRiot-Setup-1.0.2.exe"
 fi

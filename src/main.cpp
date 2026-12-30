@@ -533,7 +533,7 @@ void showStats() {
 
 // A game in progress, as bytes: "AR", format 3, the game option, then the
 // deal number, seconds played, moves made and the cards. Format 2 (version
-// 1.1) had no option byte.
+// 1.0.1) had no option byte.
 std::vector<uint8_t> packGame() {
   std::vector<uint8_t> d = {'A', 'R', 3, (uint8_t)game->option};
   auto u32 = [&d](uint32_t v) {
@@ -2407,7 +2407,7 @@ LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
           case ID_SHORTCUTS: showShortcuts(); break;
           case ID_ABOUT:
             taskDialog(APP_NAME, L"AisleRiot Solitaire for Windows",
-                       L"Version 1.2\n\nA native Windows collection of patience games, based on the games in "
+                       L"Version 1.0.2\n\nA native Windows collection of patience games, based on the games in "
                        L"GNOME AisleRiot.\n\n" +
                            std::to_wstring(gameList().size()) +
                            L" games included.\n\nFree software under the GNU General Public License, version 3 "
